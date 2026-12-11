@@ -3,6 +3,8 @@ package history
 import (
 	"context"
 	"errors"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -20,15 +22,26 @@ func TestReadFileFromCommitsAndTheIndex(t *testing.T) {
 	sha := r.Commit("a")
 	// A path that looks like a stage number must still be read as a path.
 	blob := r.Git("hash-object", "-w", "a.txt")
-	// Index only, never checked out, so the NTFS name check (on by default
-	// in Git for Windows) does not apply.
-	r.Git("-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", "100644,"+blob+",1:x")
+	stageLike := true
+	add := exec.Command("git", "update-index", "--add", "--cacheinfo", "100644,"+blob+",1:x") //nolint:gosec // blob is a SHA from git
+	add.Dir = r.Dir
+	if out, err := add.CombinedOutput(); err != nil {
+		// Git for Windows refuses ':' in paths, so such an entry cannot
+		// exist there; anywhere else this must work.
+		if runtime.GOOS != "windows" || !strings.Contains(string(out), "Invalid path") {
+			t.Fatalf("update-index: %v\n%s", err, out)
+		}
+		stageLike = false
+	}
 
 	if got, err := g.ReadFile(ctx, sha, "a.txt", 100); err != nil || string(got) != "one\n" {
 		t.Errorf("commit: %q, %v", got, err)
 	}
-	if got, err := g.ReadFile(ctx, Index, "1:x", 100); err != nil || string(got) != "one\n" {
+	if got, err := g.ReadFile(ctx, Index, "a.txt", 100); err != nil || string(got) != "one\n" {
 		t.Errorf("index: %q, %v", got, err)
+	}
+	if got, err := g.ReadFile(ctx, Index, "1:x", 100); stageLike && (err != nil || string(got) != "one\n") {
+		t.Errorf("index, stage-like path: %q, %v", got, err)
 	}
 	if _, err := g.ReadFile(ctx, sha, "a.txt", 2); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("limit: %v", err)
