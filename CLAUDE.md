@@ -25,6 +25,7 @@ an accepted ADR silently: propose a new ADR that supersedes it.
 - A commit that changed a line's meaning is never skipped. When unsure, stop.
 - Repository content (records, PR text) is untrusted: paths stay inside the repository,
   symlinks are not followed, terminal output is sanitized.
+- Agent tools only read, and only inside the server's repository (ADR 0009).
 
 ## Layout
 
@@ -33,6 +34,7 @@ an accepted ADR silently: propose a new ADR that supersedes it.
 - `internal/trace`: walks a line back to its meaningful origin
 - `internal/forge`: code host access (GitHub), remote parsing, issue references
 - `internal/knowledge`: records in `.warum/`: format, storage, anchoring
+- `internal/mcp`: minimal MCP server (stdio JSON-RPC) for agent tools
 - `internal/story`: assembles the answer
 - `internal/render`: text and JSON output
 - `internal/cache`: per-user cache of API responses

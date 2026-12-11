@@ -30,3 +30,16 @@ func At(matches []Match, path string, line int) []Match {
 	}
 	return out
 }
+
+// Overlapping returns the matches whose anchored lines are now within
+// start..end of path, even partly.
+func Overlapping(matches []Match, path string, start, end int) []Match {
+	var out []Match
+	for _, m := range matches {
+		l := m.Location
+		if l.State != Lost && l.Path == path && l.Start <= end && l.End >= start {
+			out = append(out, m)
+		}
+	}
+	return out
+}
