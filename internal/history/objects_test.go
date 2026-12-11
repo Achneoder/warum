@@ -20,7 +20,9 @@ func TestReadFileFromCommitsAndTheIndex(t *testing.T) {
 	sha := r.Commit("a")
 	// A path that looks like a stage number must still be read as a path.
 	blob := r.Git("hash-object", "-w", "a.txt")
-	r.Git("update-index", "--add", "--cacheinfo", "100644,"+blob+",1:x")
+	// Index only, never checked out, so the NTFS name check (on by default
+	// in Git for Windows) does not apply.
+	r.Git("-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", "100644,"+blob+",1:x")
 
 	if got, err := g.ReadFile(ctx, sha, "a.txt", 100); err != nil || string(got) != "one\n" {
 		t.Errorf("commit: %q, %v", got, err)
