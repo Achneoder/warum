@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Achneoder/warum/internal/forge"
+	"github.com/Achneoder/warum/internal/knowledge"
 	"github.com/Achneoder/warum/internal/story"
 	"github.com/Achneoder/warum/internal/trace"
 )
@@ -98,5 +99,45 @@ func TestJSONIsMachineReadable(t *testing.T) {
 	issues := back["issues"].([]any)
 	if first := issues[0].(map[string]any); first["number"] != float64(398) || first["closes"] != true {
 		t.Errorf("issue json = %v", first)
+	}
+}
+
+func TestTerminalOutputIsSanitized(t *testing.T) {
+	s := sample()
+	s.PullRequest.Title = "Round\x1b[2J\x1b]52;c;ZXZpbA==\x07 totals"
+	s.PullRequest.Body = "line one\u202eevil\u202c\r\nline two\x9b"
+	s.Recorded = []story.Recorded{{ID: "abcdefgh", Reason: "ok\x1b[31m red"}}
+	var buf bytes.Buffer
+	if err := Text(&buf, s, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, bad := range []rune{0x1b, 0x07, 0x9b, 0x202e, 0x202c, '\r'} {
+		if strings.ContainsRune(out, bad) {
+			t.Errorf("output contains %U", bad)
+		}
+	}
+	if !strings.Contains(out, "Round[2J]52;c;ZXZpbA== totals") || !strings.Contains(out, "line oneevil") {
+		t.Errorf("visible text should survive:\n%s", out)
+	}
+}
+
+func TestSanitizeTextKeepsLineBreaks(t *testing.T) {
+	if got := SanitizeText("a\x1b[0m\nb\r\nc"); got != "a[0m\nb\nc" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestRecordedReasonsComeFirstAndFlagChangedCode(t *testing.T) {
+	s := sample()
+	s.Recorded = []story.Recorded{{ID: "abcdefgh", State: knowledge.Changed, Confirmed: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Reason: "Because.", Sources: []string{"https://x/1"}}}
+	var buf bytes.Buffer
+	if err := Text(&buf, s, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	rec := strings.Index(out, "Recorded reason · abcdefgh · confirmed 2026-01-02 · the code changed since")
+	if rec < 0 || rec > strings.Index(out, "Introduced in") {
+		t.Errorf("recorded reason missing or not first:\n%s", out)
 	}
 }

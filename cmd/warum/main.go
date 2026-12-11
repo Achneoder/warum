@@ -17,6 +17,7 @@ import (
 	"github.com/Achneoder/warum/internal/cache"
 	"github.com/Achneoder/warum/internal/forge"
 	"github.com/Achneoder/warum/internal/history"
+	"github.com/Achneoder/warum/internal/knowledge"
 	"github.com/Achneoder/warum/internal/render"
 	"github.com/Achneoder/warum/internal/story"
 	"github.com/Achneoder/warum/internal/trace"
@@ -29,15 +30,25 @@ const usage = `warum explains why a line of code looks the way it does.
 
 Usage:
   warum [flags] <path>:<line>
+  warum add <path>:<line>[-<end>] -m <reason> [--source <url>]...
+  warum confirm <path>:<line>[-<end>] [-m <reason>]
+  warum list [<path prefix>]
 
-It follows the line back past commits that only reformatted or moved it to
-the commit that gave it its meaning, then shows that commit's pull request,
-the review discussion about the line and linked issues.
+The first form shows the reasons recorded for the line, then follows the
+line back past commits that only reformatted or moved it to the commit that
+gave it its meaning, with that commit's pull request, the review discussion
+about the line and linked issues.
+
+'add' records a reason for lines in the repository's .warum directory,
+'confirm' records what the history says about them, and 'list' shows all
+records and whether their code is still there. Run 'warum <command> -h' for
+a command's flags.
 
 Flags:
 `
 
 func main() {
+	stdinReader = os.Stdin
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
@@ -50,7 +61,18 @@ type options struct {
 	maxDepth                              int
 }
 
+var commands = map[string]func(context.Context, []string, io.Writer, io.Writer) int{
+	"add":     runAdd,
+	"confirm": runConfirm,
+	"list":    runList,
+}
+
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		if cmd, ok := commands[args[0]]; ok {
+			return cmd(ctx, args[1:], stdout, stderr)
+		}
+	}
 	var opt options
 	fs := flag.NewFlagSet("warum", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -87,7 +109,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	st, err := explain(ctx, path, line, opt)
+	st, _, err := explain(ctx, path, line, opt)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "warum:", err)
 		return 1
@@ -104,29 +126,57 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func explain(ctx context.Context, path string, line int, opt options) (*story.Story, error) {
+// session is what explain learned about the repository on the way.
+type session struct {
+	git      *history.Git
+	rel      string
+	provider forge.Provider
+}
+
+func explain(ctx context.Context, path string, line int, opt options) (*story.Story, *session, error) {
 	g, rel, err := locate(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	topt := trace.Options{MaxDepth: opt.maxDepth}
 	if opt.rev != "" {
 		if topt.Rev, err = g.ResolveCommit(ctx, opt.rev); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	tr, err := trace.Run(ctx, g, rel, line, topt)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var provider forge.Provider
+	sess := &session{git: g, rel: rel}
 	var notes []string
 	if !opt.offline && !tr.Uncommitted {
-		provider, notes = newProvider(ctx, g, opt.noCache)
+		sess.provider, notes = newProvider(ctx, g, opt.noCache)
 	}
-	st := story.Build(ctx, tr, provider)
+	st := story.Build(ctx, tr, sess.provider)
+	if opt.rev == "" {
+		// Records describe the code as it is now; they say nothing about
+		// an older revision.
+		matches, recNotes := recordsAt(ctx, g, rel, line)
+		st.AddRecorded(matches)
+		notes = append(notes, recNotes...)
+	}
 	st.Notes = append(notes, st.Notes...)
-	return st, nil
+	return st, sess, nil
+}
+
+// recordsAt finds the confirmed reasons anchored to rel:line.
+func recordsAt(ctx context.Context, g *history.Git, rel string, line int) ([]knowledge.Match, []string) {
+	store := &knowledge.Store{Root: g.Root, Git: g}
+	records, invalid, err := store.Load()
+	var notes []string
+	if err != nil {
+		return nil, []string{"Could not read " + knowledge.Dir + ": " + err.Error()}
+	}
+	for _, inv := range invalid {
+		notes = append(notes, fmt.Sprintf("Ignored %s: %v", inv.File, inv.Err))
+	}
+	return knowledge.At(knowledge.ResolveAll(ctx, records, store), rel, line), notes
 }
 
 // newProvider connects to the code host of the "origin" remote. When that
@@ -185,6 +235,38 @@ func locate(ctx context.Context, path string) (*history.Git, string, error) {
 	rel, err := filepath.Rel(root, filepath.Join(dir, filepath.Base(abs)))
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, "", fmt.Errorf("%s is not inside the repository at %s", path, g.Root)
+	}
+	return g, filepath.ToSlash(rel), nil
+}
+
+// locateDir finds the repository containing dir (a directory or file) and
+// returns dir relative to its root, slash-separated; "" for the root itself.
+func locateDir(ctx context.Context, dir string) (*history.Git, string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	start := abs
+	if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+		start = filepath.Dir(abs)
+	}
+	g, err := history.Open(ctx, start)
+	if err != nil {
+		return nil, "", err
+	}
+	root := g.Root
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || !filepath.IsLocal(rel) && rel != "." {
+		return nil, "", fmt.Errorf("%s is not inside the repository at %s", dir, g.Root)
+	}
+	if rel == "." {
+		rel = ""
 	}
 	return g, filepath.ToSlash(rel), nil
 }

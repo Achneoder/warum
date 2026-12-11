@@ -23,6 +23,8 @@ an accepted ADR silently: propose a new ADR that supersedes it.
   are never fetched.
 - Nothing inferred is presented as fact. Every part of an answer names its source.
 - A commit that changed a line's meaning is never skipped. When unsure, stop.
+- Repository content (records, PR text) is untrusted: paths stay inside the repository,
+  symlinks are not followed, terminal output is sanitized.
 
 ## Layout
 
@@ -30,6 +32,7 @@ an accepted ADR silently: propose a new ADR that supersedes it.
 - `internal/history`: git CLI wrapper (blame, diff, commit) and cosmetic-change detection
 - `internal/trace`: walks a line back to its meaningful origin
 - `internal/forge`: code host access (GitHub), remote parsing, issue references
+- `internal/knowledge`: records in `.warum/`: format, storage, anchoring
 - `internal/story`: assembles the answer
 - `internal/render`: text and JSON output
 - `internal/cache`: per-user cache of API responses

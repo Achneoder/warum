@@ -72,6 +72,27 @@ func (g *Git) RemoteURL(ctx context.Context, remote string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// Head returns the SHA of the checked-out commit, or "" in a repository
+// without commits.
+func (g *Git) Head(ctx context.Context) string {
+	out, err := g.run(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// IsCleanTracked reports whether path is tracked and has no uncommitted
+// changes, staged or not.
+func (g *Git) IsCleanTracked(ctx context.Context, path string) bool {
+	out, err := g.run(ctx, "status", "--porcelain=v1", "--untracked-files=all", "--", path)
+	if err != nil || strings.TrimSpace(string(out)) != "" {
+		return false
+	}
+	_, err = g.run(ctx, "ls-files", "--error-unmatch", "--", path)
+	return err == nil
+}
+
 // IsShallowBoundary reports whether sha is a commit whose parents were cut
 // off by a shallow clone, so the history before it is missing locally.
 func (g *Git) IsShallowBoundary(ctx context.Context, sha string) (bool, error) {

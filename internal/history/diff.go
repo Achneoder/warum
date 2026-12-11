@@ -114,3 +114,17 @@ func count(s string) int {
 	}
 	return atoi(s)
 }
+
+// DiffToWorktree returns the changes from commit to the working tree, with
+// renames detected and no context lines. Untracked files are not included.
+func (g *Git) DiffToWorktree(ctx context.Context, commit string) ([]FileDiff, error) {
+	if !IsSHA(commit) {
+		return nil, fmt.Errorf("invalid commit %q", commit)
+	}
+	out, err := g.run(ctx, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--src-prefix=a/", "--dst-prefix=b/", "-M", "-U0", commit, "--")
+	if err != nil {
+		return nil, err
+	}
+	return parseDiff(out)
+}

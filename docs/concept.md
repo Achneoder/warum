@@ -1,6 +1,6 @@
 # warum: Concept
 
-Status: draft · Last updated: 2026-12-11 · Stage 1 implemented, exit criterion under evaluation
+Status: draft · Last updated: 2026-12-11 · Stages 1–2 implemented
 
 ## 1. Problem
 
@@ -136,6 +136,10 @@ Totals are rounded per line item, not per invoice, because the tax authority's r
 implementation does so. Rounding once at the end produced 1-cent mismatches that failed
 audits (#398).
 ```
+
+Records are written and read as described in
+[ADR 0008](adr/0008-record-format-and-anchoring.md). Whether an anchor is current, changed
+or lost is computed on every run, not stored.
 
 ### 5.4 Anchoring (stage 2+, the hard part)
 

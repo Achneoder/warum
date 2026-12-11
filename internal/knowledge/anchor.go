@@ -1,0 +1,180 @@
+package knowledge
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+
+	"github.com/Achneoder/warum/internal/history"
+)
+
+// MaxAnchorLines bounds the size of an anchored range. A reason for more
+// than this belongs in an ADR that the code links to.
+const MaxAnchorLines = 200
+
+// Fingerprint identifies a block of lines independently of formatting, so a
+// formatter run does not detach a record from its code.
+func Fingerprint(lines []string) string {
+	h := sha256.New()
+	for _, l := range lines {
+		h.Write([]byte(history.Normalize(l)))
+		h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// State says how an anchor relates to the code as it is now.
+type State string
+
+const (
+	// Current means the anchored lines are present, possibly moved or
+	// reformatted.
+	Current State = "current"
+	// Changed means the anchored lines were edited since the record was
+	// confirmed; the reason may no longer hold.
+	Changed State = "changed"
+	// Lost means the anchored lines cannot be found any more.
+	Lost State = "lost"
+)
+
+// Location is where an anchor resolves to now.
+type Location struct {
+	State      State  `json:"state"`
+	Path       string `json:"path,omitempty"`
+	Start, End int    `json:"-"`
+}
+
+// Contains reports whether line of path falls inside the location.
+func (l Location) Contains(path string, line int) bool {
+	return l.State != Lost && l.Path == path && line >= l.Start && line <= l.End
+}
+
+// Source gives access to the current content of files and, when available,
+// to what changed since a commit.
+type Source interface {
+	// Lines returns the current lines of path, or ok=false if it cannot be
+	// read (missing, not a regular file).
+	Lines(path string) (lines []string, ok bool)
+	// Changes returns the changes from commit to now.
+	Changes(ctx context.Context, commit string) ([]history.FileDiff, error)
+}
+
+// Resolve finds where an anchor's lines are now:
+//
+//  1. at the recorded place, unchanged (modulo formatting);
+//  2. elsewhere in the same file, unchanged (moved within the file);
+//  3. following the recorded commit's diff to now: at their new place and
+//     path if unchanged (shifted, file renamed), or marked Changed if the
+//     lines themselves were edited;
+//  4. otherwise Lost.
+func Resolve(ctx context.Context, a Anchor, src Source) Location {
+	n := a.End - a.Start + 1
+	if lines, ok := src.Lines(a.Path); ok {
+		if at := find(lines, n, a.Fingerprint, a.Start); at > 0 {
+			return Location{State: Current, Path: a.Path, Start: at, End: at + n - 1}
+		}
+	}
+	if a.Commit == "" {
+		return Location{State: Lost}
+	}
+	diffs, err := src.Changes(ctx, a.Commit)
+	if err != nil {
+		return Location{State: Lost}
+	}
+	newPath, start, end, ok := mapRange(diffs, a.Path, a.Start, a.End)
+	if !ok {
+		return Location{State: Lost}
+	}
+	if newPath != a.Path {
+		if lines, ok := src.Lines(newPath); ok {
+			if at := find(lines, n, a.Fingerprint, start); at > 0 {
+				return Location{State: Current, Path: newPath, Start: at, End: at + n - 1}
+			}
+		}
+	}
+	// Some of the lines were edited (or no longer match for a reason the
+	// diff cannot show): the reason may be stale.
+	return Location{State: Changed, Path: newPath, Start: start, End: end}
+}
+
+// find returns the 1-based start of an n-line window of lines whose
+// fingerprint is fp, preferring the one closest to hint, or 0.
+func find(lines []string, n int, fp string, hint int) int {
+	if n <= 0 || n > len(lines) {
+		return 0
+	}
+	if hint >= 1 && hint+n-1 <= len(lines) && Fingerprint(lines[hint-1:hint-1+n]) == fp {
+		return hint
+	}
+	best, bestDist := 0, 0
+	for i := 0; i+n <= len(lines); i++ {
+		if Fingerprint(lines[i:i+n]) != fp {
+			continue
+		}
+		at := i + 1
+		dist := at - hint
+		if dist < 0 {
+			dist = -dist
+		}
+		if best == 0 || dist < bestDist {
+			best, bestDist = at, dist
+		}
+	}
+	return best
+}
+
+// mapRange follows lines start..end of path through diffs and returns where
+// they are now, edited or not. ok is false if the file or every line was
+// deleted.
+func mapRange(diffs []history.FileDiff, path string, start, end int) (string, int, int, bool) {
+	var fd *history.FileDiff
+	for i := range diffs {
+		if diffs[i].OldPath == path {
+			fd = &diffs[i]
+			break
+		}
+	}
+	if fd == nil {
+		return path, start, end, true // file untouched
+	}
+	if fd.NewPath == "" {
+		return "", 0, 0, false // deleted
+	}
+	newStart, newEnd := -1, -1
+	for line := start; line <= end; line++ {
+		newLine, ok := mapLine(fd.Hunks, line)
+		if !ok {
+			continue
+		}
+		if newStart < 0 {
+			newStart = newLine
+		}
+		newEnd = newLine
+	}
+	if newStart < 0 {
+		return fd.NewPath, 0, 0, false
+	}
+	return fd.NewPath, newStart, newEnd, true
+}
+
+// mapLine returns where old line now is. A line replaced by a hunk maps
+// into the hunk's new lines; ok is false only if it was deleted.
+func mapLine(hunks []history.Hunk, line int) (int, bool) {
+	offset := 0
+	for _, h := range hunks {
+		switch {
+		case h.OldLines == 0: // pure insertion after old line OldStart
+			if h.OldStart < line {
+				offset += h.NewLines
+			}
+		case line >= h.OldStart && line < h.OldStart+h.OldLines:
+			if h.NewLines == 0 {
+				return 0, false
+			}
+			return h.NewStart + min(line-h.OldStart, h.NewLines-1), true
+		case h.OldStart+h.OldLines <= line:
+			offset += h.NewLines - h.OldLines
+		}
+	}
+	return line + offset, true
+}

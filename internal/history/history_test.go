@@ -295,3 +295,18 @@ func TestOpenOutsideRepository(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestStripTrailers(t *testing.T) {
+	cases := map[string]string{
+		"Body.\n\nCo-Authored-By: A <a@x>\nSigned-off-by: B <b@x>":      "Body.",
+		"Body.\n\nNot: a trailer paragraph\nbecause this line is prose": "Body.\n\nNot: a trailer paragraph\nbecause this line is prose",
+		"Fixes: #12":                        "",
+		"":                                  "",
+		"First.\n\nSecond paragraph stays.": "First.\n\nSecond paragraph stays.",
+	}
+	for in, want := range cases {
+		if got := StripTrailers(in); got != want {
+			t.Errorf("StripTrailers(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Achneoder/warum/internal/forge"
 	"github.com/Achneoder/warum/internal/history"
+	"github.com/Achneoder/warum/internal/knowledge"
 	"github.com/Achneoder/warum/internal/trace"
 )
 
@@ -31,6 +32,9 @@ type Story struct {
 	Content     string `json:"content"`
 	Uncommitted bool   `json:"uncommitted,omitempty"`
 
+	// Recorded are reasons people confirmed for this line (.warum/).
+	Recorded []Recorded `json:"recorded,omitempty"`
+
 	Origin  *Origin         `json:"origin,omitempty"`
 	Skipped []trace.Skipped `json:"skipped,omitempty"`
 
@@ -39,6 +43,30 @@ type Story struct {
 	Issues      []LinkedIssue      `json:"issues,omitempty"`
 
 	Notes []string `json:"notes,omitempty"`
+}
+
+// Recorded is a confirmed reason anchored to the line.
+type Recorded struct {
+	ID        string          `json:"id"`
+	File      string          `json:"file"`
+	Confirmed time.Time       `json:"confirmed"`
+	State     knowledge.State `json:"state"`
+	Path      string          `json:"path"`
+	Start     int             `json:"start"`
+	End       int             `json:"end"`
+	Reason    string          `json:"reason"`
+	Sources   []string        `json:"sources,omitempty"`
+}
+
+// AddRecorded attaches confirmed reasons found for the line.
+func (s *Story) AddRecorded(matches []knowledge.Match) {
+	for _, m := range matches {
+		s.Recorded = append(s.Recorded, Recorded{
+			ID: m.Record.ID, File: knowledge.Dir + "/" + m.Record.ID + ".md", Confirmed: m.Record.Confirmed,
+			State: m.Location.State, Path: m.Location.Path, Start: m.Location.Start, End: m.Location.End,
+			Reason: m.Record.Body, Sources: m.Record.Sources,
+		})
+	}
 }
 
 // Origin is the commit that gave the line its meaning.

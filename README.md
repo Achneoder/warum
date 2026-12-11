@@ -59,8 +59,15 @@ Public repositories work without a token at a low rate limit.
 ## Usage
 
 ```text
-warum [flags] <path>:<line>
+warum [flags] <path>:<line>                 why is this line here?
+warum add <path>:<line>[-<end>] -m <reason>  record a reason for lines
+warum confirm <path>:<line>[-<end>]          record what the history says about them
+warum list [<path>]                         show all records and whether their code is still there
+```
 
+Flags for the first form:
+
+```text
   --json         print the answer as JSON
   --full         print descriptions and comments completely instead of excerpts
   --offline      use git history only; do not contact the code host
@@ -72,11 +79,27 @@ warum [flags] <path>:<line>
 API responses are cached in your user cache directory (`warum/v1`). Deleting it is
 always safe.
 
+### Recording reasons
+
+Once you know why code is the way it is, keep the answer with the code:
+
+```console
+$ warum confirm src/auth/password-reset.service.ts:30-32
+$ git add .warum && git commit -m "docs: record why password reset is fire-and-forget"
+```
+
+`confirm` quotes the commit that introduced the lines and links it with its pull request
+and resolved issues. `add -m "…"` records your own words instead. Each record is a small
+Markdown file in `.warum/`, reviewed like any other change. From then on, `warum` shows
+the reason first for everyone, and follows the lines through reformatting, insertions
+and file renames. If the code is edited later, the reason is still shown, with a
+warning that it may no longer hold.
+
 ## Status
 
-**Stage 1 of the [roadmap](docs/concept.md#7-roadmap):** archaeology on GitHub
-repositories. Storing confirmed reasons in the repository, warnings before anchored code
-is removed, and integrations for agents (MCP) and editors (LSP) come next.
+**Stages 1–2 of the [roadmap](docs/concept.md#7-roadmap):** archaeology on GitHub
+repositories and confirmed reasons stored in the repository. Integrations for agents (MCP), warnings
+before anchored code is removed, and editor integration (LSP) come next.
 
 - [Concept](docs/concept.md): problem, goals, non-goals, architecture, roadmap
 - [Architecture decisions](docs/adr/)

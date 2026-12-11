@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,25 @@ type Commit struct {
 	AuthorTime  time.Time `json:"author_time"`
 	Subject     string    `json:"subject"`
 	Body        string    `json:"body,omitempty"`
+}
+
+var trailerPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*: \S`)
+
+// StripTrailers removes the final paragraph of a commit message body when
+// it consists only of git trailers (Co-Authored-By:, Signed-off-by:, ...).
+func StripTrailers(body string) string {
+	body = strings.TrimRight(body, "\n ")
+	i := strings.LastIndex(body, "\n\n")
+	last := body[i+1:]
+	for _, l := range strings.Split(strings.TrimSpace(last), "\n") {
+		if !trailerPattern.MatchString(l) {
+			return body
+		}
+	}
+	if i < 0 {
+		return ""
+	}
+	return strings.TrimRight(body[:i], "\n ")
 }
 
 // Message returns the full commit message.

@@ -9,3 +9,4 @@
 | [0005](0005-use-the-git-cli.md)                             | Use the git CLI instead of a Go git library      | accepted |
 | [0006](0006-walk-past-cosmetic-commits-by-explicit-hops.md) | Walk past cosmetic commits by explicit hops      | accepted |
 | [0007](0007-send-credentials-only-to-their-host.md)         | Send credentials only to the host they belong to | accepted |
+| [0008](0008-record-format-and-anchoring.md)                 | Record format and anchoring                      | accepted |
