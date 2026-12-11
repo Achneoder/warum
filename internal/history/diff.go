@@ -1,0 +1,116 @@
+package history
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// FileDiff is the change one commit made to one file.
+type FileDiff struct {
+	OldPath string
+	NewPath string
+	Hunks   []Hunk
+}
+
+// Hunk is one contiguous change, without context lines.
+type Hunk struct {
+	OldStart, OldLines int
+	NewStart, NewLines int
+	Removed            []string
+	Added              []string
+}
+
+// Diff returns the changes between two commits, with renames detected and
+// no context lines.
+func (g *Git) Diff(ctx context.Context, from, to string) ([]FileDiff, error) {
+	if !IsSHA(from) || !IsSHA(to) {
+		return nil, fmt.Errorf("invalid diff range %q..%q", from, to)
+	}
+	out, err := g.run(ctx, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--src-prefix=a/", "--dst-prefix=b/", "-M", "-U0", from, to, "--")
+	if err != nil {
+		return nil, err
+	}
+	return parseDiff(out)
+}
+
+var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+
+func parseDiff(out []byte) ([]FileDiff, error) {
+	var (
+		files       []FileDiff
+		cur         *FileDiff
+		hunk        *Hunk
+		left, right int // lines still expected in the current hunk
+	)
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		l := sc.Text()
+		if hunk != nil && (left > 0 || right > 0) {
+			switch {
+			case strings.HasPrefix(l, "-"):
+				hunk.Removed = append(hunk.Removed, l[1:])
+				left--
+			case strings.HasPrefix(l, "+"):
+				hunk.Added = append(hunk.Added, l[1:])
+				right--
+			}
+			continue // "\ No newline at end of file" and anything else
+		}
+		switch {
+		case strings.HasPrefix(l, "diff --git "):
+			files = append(files, FileDiff{})
+			cur = &files[len(files)-1]
+			hunk = nil
+		case cur == nil:
+			continue
+		case strings.HasPrefix(l, "rename from "):
+			cur.OldPath = unquotePath(strings.TrimPrefix(l, "rename from "))
+		case strings.HasPrefix(l, "rename to "):
+			cur.NewPath = unquotePath(strings.TrimPrefix(l, "rename to "))
+		case strings.HasPrefix(l, "--- "):
+			cur.OldPath = diffPath(strings.TrimPrefix(l, "--- "), "a/")
+		case strings.HasPrefix(l, "+++ "):
+			cur.NewPath = diffPath(strings.TrimPrefix(l, "+++ "), "b/")
+		case strings.HasPrefix(l, "@@ "):
+			m := hunkHeader.FindStringSubmatch(l)
+			if m == nil {
+				return nil, fmt.Errorf("malformed hunk header %q", l)
+			}
+			h := Hunk{
+				OldStart: atoi(m[1]), OldLines: count(m[2]),
+				NewStart: atoi(m[3]), NewLines: count(m[4]),
+			}
+			cur.Hunks = append(cur.Hunks, h)
+			hunk = &cur.Hunks[len(cur.Hunks)-1]
+			left, right = h.OldLines, h.NewLines
+		}
+	}
+	return files, sc.Err()
+}
+
+func diffPath(raw, prefix string) string {
+	p := unquotePath(raw)
+	if p == "/dev/null" {
+		return ""
+	}
+	return strings.TrimPrefix(p, prefix)
+}
+
+func atoi(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
+}
+
+func count(s string) int {
+	if s == "" {
+		return 1
+	}
+	return atoi(s)
+}

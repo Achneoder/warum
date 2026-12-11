@@ -10,17 +10,73 @@ attached to the code. So teams (and AI agents) keep tearing down fences whose pu
 nobody remembers, and old bugs come back.
 
 ```console
-$ warum src/billing/invoice.ts:142
+$ warum src/auth/password-reset.service.ts:31
+src/auth/password-reset.service.ts:31
+    void this.sendResetEmail(email);
+
+Introduced in 3f9a2c1e07 as src/auth/auth.controller.ts:88 · 2026-03-02 · Jane Doe
+    fix(auth): prevent account enumeration on forgot-password
+
+    Account lookup and email dispatch now run off the request path
+    (fire-and-forget), so the response time is the same whether or not
+    the account exists.
+
+Looked past 1 cosmetic commit
+    9b1d44a0c2  refactor: move password flows into a service (moved and adapted)
+
+Pull request #214 · merged · @janedoe
+    Prevent account enumeration on auth endpoints
+    https://github.com/acme/shop/pull/214
 ```
 
-`warum` digs through history for you. It skips formatting commits and follows moved code,
-then goes from commit to pull request to review discussion to linked issue. The result is
-a short story of that line. Reasons worth keeping can be confirmed and are stored **in the
-repository**, so every colleague and every agent sees the same answer next time.
+_(Illustrative output.)_ The line looks odd: a promise nobody awaits. `blame` points at a
+refactoring. `warum` sees that the refactoring only moved the line into a new file,
+follows it back and finds the actual reason. Ignoring the promise on purpose keeps the
+response time constant, so attackers cannot tell which accounts exist.
+
+## What it does
+
+1. Blames the line, ignoring whitespace and following code moved or copied between files.
+2. Looks past commits that only **reformatted**, **re-wrapped** or **moved** the line, even
+   when the move adapted it slightly. Every skipped commit is listed.
+3. Finds the pull request that merged the origin commit, the **review discussion about
+   that line**, and the issues it resolves or mentions.
+4. Prints a short story with links to every source, or `--json` for tools and agents.
+
+It works in any git repository, with no setup. Without network access or a token it
+answers from git history alone.
+
+## Install
+
+```sh
+go install github.com/Achneoder/warum/cmd/warum@latest
+```
+
+Requires git 2.24 or newer. For pull requests and issues on GitHub, `warum` uses
+`GH_TOKEN`, `GITHUB_TOKEN` or your GitHub CLI login (`gh auth login`), in that order.
+Public repositories work without a token at a low rate limit.
+
+## Usage
+
+```text
+warum [flags] <path>:<line>
+
+  --json         print the answer as JSON
+  --full         print descriptions and comments completely instead of excerpts
+  --offline      use git history only; do not contact the code host
+  --rev REV      ask about the file as of this revision instead of the working tree
+  --max-depth N  look past at most N cosmetic commits (default 20)
+  --no-cache     do not read or write cached code host responses
+```
+
+API responses are cached in your user cache directory (`warum/v1`). Deleting it is
+always safe.
 
 ## Status
 
-**Concept phase.** No code yet. Start with:
+**Stage 1 of the [roadmap](docs/concept.md#7-roadmap):** archaeology on GitHub
+repositories. Storing confirmed reasons in the repository, warnings before anchored code
+is removed, and integrations for agents (MCP) and editors (LSP) come next.
 
 - [Concept](docs/concept.md): problem, goals, non-goals, architecture, roadmap
 - [Architecture decisions](docs/adr/)
@@ -35,6 +91,7 @@ repository**, so every colleague and every agent sees the same answer next time.
   someone asks. Nobody documents on stock.
 - **Honest about certainty.** A reason derived automatically is labelled as such. Only a
   human confirms.
+- **Safe on untrusted repositories.** Credentials only ever go to the host they belong to.
 
 ## License
 

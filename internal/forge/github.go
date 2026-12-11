@@ -1,0 +1,294 @@
+package forge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// GitHubHost is the only host the GitHub provider talks to. Credentials are
+// never sent anywhere else (see docs/adr/0007-send-credentials-only-to-their-host.md).
+const GitHubHost = "github.com"
+
+const (
+	defaultAPI      = "https://api.github.com"
+	maxResponseSize = 10 << 20
+	maxPages        = 10
+	perPage         = 100
+
+	ttlPullsFound = 30 * 24 * time.Hour // which PR merged a commit never changes
+	ttlPullsEmpty = time.Hour           // but one may still be opened
+	ttlContent    = 24 * time.Hour      // descriptions and comments get edited
+)
+
+// ErrUnsupportedHost is returned for repositories not hosted on github.com.
+var ErrUnsupportedHost = errors.New("unsupported host")
+
+// Cache stores raw API responses.
+type Cache interface {
+	Get(key string, maxAge time.Duration) ([]byte, bool)
+	Put(key string, data []byte) error
+}
+
+// GitHubConfig configures a GitHub provider.
+type GitHubConfig struct {
+	Repo  Repo
+	Token string // optional; without it only public repositories work
+	Cache Cache  // optional
+	// BaseURL overrides the API endpoint (tests only).
+	BaseURL    string
+	HTTPClient *http.Client
+	UserAgent  string
+}
+
+// GitHub is a Provider for one repository on github.com.
+type GitHub struct {
+	repo      Repo
+	base      string
+	token     string
+	cache     Cache
+	http      *http.Client
+	userAgent string
+}
+
+// NewGitHub returns a provider for cfg.Repo, which must be on github.com.
+func NewGitHub(cfg GitHubConfig) (*GitHub, error) {
+	if cfg.Repo.Host != GitHubHost {
+		return nil, fmt.Errorf("%w %q", ErrUnsupportedHost, cfg.Repo.Host)
+	}
+	if !segmentPattern.MatchString(cfg.Repo.Owner) || !segmentPattern.MatchString(cfg.Repo.Name) {
+		return nil, fmt.Errorf("invalid repository %q", cfg.Repo)
+	}
+	c := &GitHub{
+		repo:      cfg.Repo,
+		base:      strings.TrimSuffix(cfg.BaseURL, "/"),
+		token:     cfg.Token,
+		cache:     cfg.Cache,
+		http:      cfg.HTTPClient,
+		userAgent: cfg.UserAgent,
+	}
+	if c.base == "" {
+		c.base = defaultAPI
+	}
+	if c.http == nil {
+		c.http = &http.Client{Timeout: 15 * time.Second}
+	}
+	if c.userAgent == "" {
+		c.userAgent = "warum"
+	}
+	return c, nil
+}
+
+// Repo returns the repository this provider is scoped to.
+func (c *GitHub) Repo() Repo { return c.repo }
+
+type ghUser struct {
+	Login string `json:"login"`
+}
+
+type ghPull struct {
+	Number   int        `json:"number"`
+	Title    string     `json:"title"`
+	Body     string     `json:"body"`
+	HTMLURL  string     `json:"html_url"`
+	State    string     `json:"state"`
+	MergedAt *time.Time `json:"merged_at"`
+	User     ghUser     `json:"user"`
+}
+
+func (p ghPull) convert() PullRequest {
+	state := p.State
+	if p.MergedAt != nil {
+		state = "merged"
+	}
+	return PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL,
+		State: state, Author: p.User.Login, MergedAt: p.MergedAt}
+}
+
+// PullRequestsForCommit lists the pull requests that contain sha.
+func (c *GitHub) PullRequestsForCommit(ctx context.Context, sha string) ([]PullRequest, error) {
+	if !isHex(sha) {
+		return nil, fmt.Errorf("invalid commit %q", sha)
+	}
+	var raw []ghPull
+	path := c.repoPath("/commits/" + sha + "/pulls")
+	if err := c.getJSON(ctx, path, ttlPullsFound, true, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]PullRequest, 0, len(raw))
+	for _, p := range raw {
+		out = append(out, p.convert())
+	}
+	return out, nil
+}
+
+// PullRequest fetches one pull request.
+func (c *GitHub) PullRequest(ctx context.Context, number int) (*PullRequest, error) {
+	var raw ghPull
+	if err := c.getJSON(ctx, c.repoPath(fmt.Sprintf("/pulls/%d", number)), ttlContent, false, &raw); err != nil {
+		return nil, err
+	}
+	p := raw.convert()
+	return &p, nil
+}
+
+type ghComment struct {
+	ID           int64     `json:"id"`
+	InReplyToID  int64     `json:"in_reply_to_id"`
+	Path         string    `json:"path"`
+	Line         *int      `json:"line"`
+	OriginalLine *int      `json:"original_line"`
+	DiffHunk     string    `json:"diff_hunk"`
+	Body         string    `json:"body"`
+	HTMLURL      string    `json:"html_url"`
+	CreatedAt    time.Time `json:"created_at"`
+	User         ghUser    `json:"user"`
+}
+
+// ReviewComments lists the line comments of a pull request's reviews.
+func (c *GitHub) ReviewComments(ctx context.Context, number int) ([]ReviewComment, error) {
+	var out []ReviewComment
+	for page := 1; page <= maxPages; page++ {
+		var raw []ghComment
+		path := c.repoPath(fmt.Sprintf("/pulls/%d/comments?per_page=%d&page=%d", number, perPage, page))
+		if err := c.getJSON(ctx, path, ttlContent, false, &raw); err != nil {
+			return nil, err
+		}
+		for _, r := range raw {
+			rc := ReviewComment{ID: r.ID, InReplyTo: r.InReplyToID, Path: r.Path, DiffHunk: r.DiffHunk,
+				Body: r.Body, Author: r.User.Login, URL: r.HTMLURL, CreatedAt: r.CreatedAt}
+			if r.Line != nil {
+				rc.Line = *r.Line
+			}
+			if r.OriginalLine != nil {
+				rc.OriginalLine = *r.OriginalLine
+			}
+			out = append(out, rc)
+		}
+		if len(raw) < perPage {
+			break
+		}
+	}
+	return out, nil
+}
+
+type ghIssue struct {
+	Number      int       `json:"number"`
+	Title       string    `json:"title"`
+	Body        string    `json:"body"`
+	HTMLURL     string    `json:"html_url"`
+	State       string    `json:"state"`
+	PullRequest *struct{} `json:"pull_request"`
+}
+
+// Issue fetches one issue (or pull request, addressed as an issue).
+func (c *GitHub) Issue(ctx context.Context, number int) (*Issue, error) {
+	var raw ghIssue
+	if err := c.getJSON(ctx, c.repoPath(fmt.Sprintf("/issues/%d", number)), ttlContent, false, &raw); err != nil {
+		return nil, err
+	}
+	return &Issue{Number: raw.Number, Title: raw.Title, Body: raw.Body, URL: raw.HTMLURL,
+		State: raw.State, IsPullRequest: raw.PullRequest != nil}, nil
+}
+
+func (c *GitHub) repoPath(suffix string) string {
+	return "/repos/" + c.repo.Owner + "/" + c.repo.Name + suffix
+}
+
+// getJSON fetches path, from the cache when fresh enough, and decodes it into
+// out. With shortIfEmpty, an empty list is cached only briefly: "no pull
+// request yet" may change soon, a found pull request will not.
+func (c *GitHub) getJSON(ctx context.Context, path string, maxAge time.Duration, shortIfEmpty bool, out any) error {
+	key := c.base + path
+	if c.cache != nil {
+		if b, ok := c.cache.Get(key, maxAge); ok && json.Unmarshal(b, out) == nil {
+			return nil
+		}
+		if shortIfEmpty {
+			if b, ok := c.cache.Get(key+"#empty", ttlPullsEmpty); ok && json.Unmarshal(b, out) == nil {
+				return nil
+			}
+		}
+	}
+	body, err := c.get(ctx, path)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("GitHub returned unexpected data for %s: %w", path, err)
+	}
+	if c.cache != nil {
+		if shortIfEmpty && strings.TrimSpace(string(body)) == "[]" {
+			key += "#empty"
+		}
+		_ = c.cache.Put(key, body)
+	}
+	return nil
+}
+
+func (c *GitHub) get(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", c.userAgent)
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("GitHub unreachable: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusOK {
+		return body, nil
+	}
+	var apiErr struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(body, &apiErr)
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		if c.token == "" {
+			return nil, fmt.Errorf("%w (private repository? no GitHub token found: set GH_TOKEN or run 'gh auth login')", ErrNotFound)
+		}
+		return nil, ErrNotFound
+	case http.StatusUnauthorized:
+		return nil, errors.New("GitHub rejected the token (401); check GH_TOKEN or 'gh auth status'")
+	case http.StatusForbidden, http.StatusTooManyRequests:
+		if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			hint := ""
+			if c.token == "" {
+				hint = "; authenticate (GH_TOKEN or 'gh auth login') for a higher limit"
+			}
+			return nil, fmt.Errorf("GitHub rate limit reached%s", hint)
+		}
+		return nil, fmt.Errorf("GitHub refused the request (%d): %s", resp.StatusCode, apiErr.Message)
+	default:
+		return nil, fmt.Errorf("GitHub answered %d: %s", resp.StatusCode, apiErr.Message)
+	}
+}
+
+func isHex(s string) bool {
+	if len(s) < 4 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}

@@ -1,0 +1,226 @@
+// Package render prints a story for people (Text) or machines (JSON).
+package render
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Achneoder/warum/internal/story"
+)
+
+// Options tune text output.
+type Options struct {
+	// Full prints descriptions and comments completely instead of excerpts.
+	Full bool
+}
+
+const (
+	excerptLines = 8
+	commentLines = 6
+	indent       = "    "
+	width        = 100
+)
+
+// JSON writes the story as indented JSON.
+func JSON(w io.Writer, s *story.Story) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(s)
+}
+
+// Text writes the story for a person reading a terminal.
+func Text(w io.Writer, s *story.Story, opt Options) error {
+	p := &printer{w: w}
+	p.line("%s:%d", s.Path, s.Line)
+	p.line(indent+"%s", strings.TrimSpace(s.Content))
+
+	if o := s.Origin; o != nil {
+		p.blank()
+		where := ""
+		if o.Path != s.Path || o.Line != s.Line {
+			where = fmt.Sprintf(" as %s:%d", o.Path, o.Line)
+		}
+		p.line("Introduced in %s%s · %s · %s", short(o.Commit), where, o.Date.Format("2006-01-02"), o.Author)
+		p.line(indent+"%s", o.Subject)
+		if body := excerpt(o.Body, excerptLines, opt.Full); body != "" {
+			p.blank()
+			p.block(body, indent)
+		}
+	}
+
+	if len(s.Skipped) > 0 {
+		p.blank()
+		noun := "commits"
+		if len(s.Skipped) == 1 {
+			noun = "commit"
+		}
+		p.line("Looked past %d cosmetic %s", len(s.Skipped), noun)
+		for _, sk := range s.Skipped {
+			p.line(indent+"%s  %s (%s)", short(sk.SHA), sk.Subject, sk.Reason)
+		}
+	}
+
+	if pr := s.PullRequest; pr != nil {
+		p.blank()
+		by := ""
+		if pr.Author != "" {
+			by = " · @" + pr.Author
+		}
+		p.line("Pull request #%d · %s%s", pr.Number, pr.State, by)
+		p.line(indent+"%s", pr.Title)
+		p.line(indent+"%s", pr.URL)
+		if body := excerpt(pr.Body, excerptLines, opt.Full); body != "" {
+			p.blank()
+			p.block(body, indent)
+		}
+	}
+
+	for _, t := range s.Discussion {
+		p.blank()
+		p.line("Review discussion %s", t.Match)
+		for _, c := range t.Comments {
+			text := excerpt(c.Body, commentLines, opt.Full)
+			first, rest, _ := strings.Cut(text, "\n")
+			p.line(indent+"@%s: %s", c.Author, first)
+			if rest != "" {
+				p.block(rest, indent+"  ")
+			}
+		}
+		p.line(indent+"%s", t.Comments[0].URL)
+	}
+
+	// Issues the change resolves carry the reason; show their description.
+	for _, is := range s.Issues {
+		if !is.Closes {
+			continue
+		}
+		p.blank()
+		p.line("Resolves %s #%d · %s", kind(is), is.Number, is.State)
+		p.line(indent+"%s", is.Title)
+		p.line(indent+"%s", is.URL)
+		if body := excerpt(is.Body, excerptLines, opt.Full); body != "" {
+			p.blank()
+			p.block(body, indent)
+		}
+	}
+	// Mere mentions are context, and text matching can misfire: keep them short.
+	first := true
+	for _, is := range s.Issues {
+		if is.Closes {
+			continue
+		}
+		if first {
+			p.blank()
+			p.line("Mentioned")
+			first = false
+		}
+		p.line(indent+"#%-5d %s (%s %s)", is.Number, is.Title, kind(is), is.State)
+	}
+
+	if len(s.Notes) > 0 {
+		p.blank()
+		for _, n := range s.Notes {
+			p.line("Note: %s", n)
+		}
+	}
+	return p.err
+}
+
+func kind(is story.LinkedIssue) string {
+	if is.IsPullRequest {
+		return "pull request"
+	}
+	return "issue"
+}
+
+type printer struct {
+	w   io.Writer
+	err error
+}
+
+func (p *printer) line(format string, args ...any) {
+	if p.err == nil {
+		_, p.err = fmt.Fprintf(p.w, format+"\n", args...)
+	}
+}
+
+func (p *printer) blank() { p.line("") }
+
+// block prints prose under prefix, wrapping long lines at width.
+func (p *printer) block(text, prefix string) {
+	for _, l := range strings.Split(text, "\n") {
+		if l == "" {
+			p.blank()
+			continue
+		}
+		for _, w := range wrap(l, width-len(prefix)) {
+			p.line("%s%s", prefix, w)
+		}
+	}
+}
+
+// wrap breaks a line at spaces so no piece exceeds limit runes, keeping the
+// line's indentation (plus room for a list marker) on continuation lines.
+func wrap(line string, limit int) []string {
+	if utf8.RuneCountInString(line) <= limit {
+		return []string{line}
+	}
+	lead := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+	cont := lead
+	switch t := strings.TrimLeft(line, " \t"); {
+	case strings.HasPrefix(t, "- "), strings.HasPrefix(t, "* "):
+		cont += "  "
+	case strings.HasPrefix(t, "> "):
+		cont += "> "
+	}
+	var out []string
+	cur := lead
+	for _, word := range strings.Fields(line) {
+		switch {
+		case strings.TrimSpace(cur) == "":
+			cur += word
+		case utf8.RuneCountInString(cur)+1+utf8.RuneCountInString(word) > limit:
+			out = append(out, cur)
+			cur = cont + word
+		default:
+			cur += " " + word
+		}
+	}
+	return append(out, cur)
+}
+
+var (
+	htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+	blankRuns   = regexp.MustCompile(`\n{3,}`)
+)
+
+// excerpt cleans up Markdown prose for a terminal and, unless full, cuts it
+// to limit lines.
+func excerpt(text string, limit int, full bool) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = htmlComment.ReplaceAllString(text, "")
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " \t")
+	}
+	text = strings.TrimSpace(blankRuns.ReplaceAllString(strings.Join(lines, "\n"), "\n\n"))
+	if full || text == "" {
+		return text
+	}
+	lines = strings.Split(text, "\n")
+	if len(lines) <= limit {
+		return text
+	}
+	return strings.Join(lines[:limit], "\n") + "\n…"
+}
+
+func short(sha string) string {
+	if len(sha) > 10 {
+		return sha[:10]
+	}
+	return sha
+}

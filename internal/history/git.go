@@ -1,0 +1,130 @@
+// Package history answers questions about a repository's past by driving the
+// git command-line tool (see docs/adr/0005-use-the-git-cli.md).
+package history
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// ErrNotARepository is returned when a directory is not inside a git work tree.
+var ErrNotARepository = errors.New("not inside a git repository")
+
+// Error is a failed git invocation, carrying git's own message.
+type Error struct {
+	Command string
+	Message string
+}
+
+func (e *Error) Error() string { return "git " + e.Command + ": " + e.Message }
+
+// Git runs git commands inside one repository.
+type Git struct {
+	// Root is the absolute path of the repository's top-level directory.
+	Root string
+}
+
+// Open finds the repository that contains dir.
+func Open(ctx context.Context, dir string) (*Git, error) {
+	out, err := runGit(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrNotARepository, dir)
+	}
+	return &Git{Root: strings.TrimSpace(string(out))}, nil
+}
+
+var shaPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// IsSHA reports whether s is a full SHA-1 or SHA-256 object name. Only such
+// names are ever passed to git as revisions, so no caller-supplied text can
+// be mistaken for an option.
+func IsSHA(s string) bool { return shaPattern.MatchString(s) }
+
+// ResolveCommit turns a user-supplied revision (branch, tag, abbreviated SHA,
+// HEAD~2, ...) into a full commit SHA.
+func (g *Git) ResolveCommit(ctx context.Context, rev string) (string, error) {
+	// --end-of-options below already keeps rev from being read as an
+	// option; rejecting a leading dash as well is deliberate redundancy.
+	if rev == "" || strings.HasPrefix(rev, "-") {
+		return "", fmt.Errorf("invalid revision %q", rev)
+	}
+	out, err := g.run(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("unknown revision %q", rev)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// RemoteURL returns the fetch URL of the named remote.
+func (g *Git) RemoteURL(ctx context.Context, remote string) (string, error) {
+	out, err := g.run(ctx, "config", "--get", "remote."+remote+".url")
+	if err != nil {
+		return "", fmt.Errorf("no remote named %q", remote)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// IsShallowBoundary reports whether sha is a commit whose parents were cut
+// off by a shallow clone, so the history before it is missing locally.
+func (g *Git) IsShallowBoundary(ctx context.Context, sha string) (bool, error) {
+	out, err := g.run(ctx, "rev-parse", "--git-path", "shallow")
+	if err != nil {
+		return false, err
+	}
+	p := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(g.Root, p)
+	}
+	data, err := os.ReadFile(p) //nolint:gosec // path comes from git itself
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Fields(string(data)) {
+		if line == sha {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (g *Git) run(ctx context.Context, args ...string) ([]byte, error) {
+	return runGit(ctx, g.Root, args...)
+}
+
+func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	full := append([]string{"-C", dir, "-c", "core.quotePath=false", "-c", "color.ui=never"}, args...)
+	cmd := exec.CommandContext(ctx, "git", full...) //nolint:gosec // arguments are validated by callers; see IsSHA
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		msg = strings.TrimPrefix(msg, "fatal: ")
+		return nil, &Error{Command: args[0], Message: msg}
+	}
+	return stdout.Bytes(), nil
+}
+
+// unquotePath reverses git's C-style quoting of unusual path names.
+func unquotePath(p string) string {
+	if len(p) >= 2 && p[0] == '"' && p[len(p)-1] == '"' {
+		if s, err := strconv.Unquote(p); err == nil {
+			return s
+		}
+	}
+	return p
+}

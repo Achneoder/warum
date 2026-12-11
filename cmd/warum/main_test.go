@@ -1,0 +1,170 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Achneoder/warum/internal/gittest"
+	"github.com/Achneoder/warum/internal/history"
+)
+
+func TestParseTarget(t *testing.T) {
+	ok := map[string]struct {
+		path string
+		line int
+	}{
+		"a.go:12":           {"a.go", 12},
+		"dir/with:colon:3":  {"dir/with:colon", 3},
+		`C:\repo\file.go:7`: {`C:\repo\file.go`, 7},
+	}
+	for in, want := range ok {
+		p, l, err := parseTarget(in)
+		if err != nil || p != want.path || l != want.line {
+			t.Errorf("parseTarget(%q) = %q, %d, %v", in, p, l, err)
+		}
+	}
+	for _, in := range []string{"a.go", "a.go:", "a.go:0", "a.go:-1", "a.go:x", ":3"} {
+		if _, _, err := parseTarget(in); err == nil {
+			t.Errorf("parseTarget(%q) accepted", in)
+		}
+	}
+}
+
+func TestFlagsMayFollowTheTarget(t *testing.T) {
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	pos, err := parseInterspersed(fs, []string{"a.go:1", "--json"})
+	if err != nil || !*asJSON || len(pos) != 1 || pos[0] != "a.go:1" {
+		t.Errorf("pos = %v, json = %v, err = %v", pos, *asJSON, err)
+	}
+}
+
+func TestLocateRejectsPathsOutsideTheRepository(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("inside.txt", "x")
+	r.Commit("init")
+	t.Chdir(r.Dir)
+
+	if _, rel, err := locate(context.Background(), "inside.txt"); err != nil || rel != "inside.txt" {
+		t.Errorf("inside: %q, %v", rel, err)
+	}
+	for _, p := range []string{"../outside.txt", ".", filepath.Join(r.Dir, "..", "x")} {
+		if _, rel, err := locate(context.Background(), p); err == nil {
+			t.Errorf("locate(%q) = %q, want an error", p, rel)
+		}
+	}
+}
+
+func TestLocateResolvesPathsFromSubdirectories(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("src/deep/a.go", "package deep")
+	r.Commit("init")
+	t.Chdir(filepath.Join(r.Dir, "src"))
+	if _, rel, err := locate(context.Background(), "deep/a.go"); err != nil || rel != "src/deep/a.go" {
+		t.Errorf("rel = %q, %v", rel, err)
+	}
+}
+
+func TestNewProviderNeverUsesTheTokenForOtherHosts(t *testing.T) {
+	t.Setenv("GH_TOKEN", "s3cret")
+	r := gittest.New(t)
+	r.Write("a", "a")
+	r.Commit("init")
+	g, err := history.Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Git("remote", "add", "origin", "https://github.com/acme/shop.git")
+	if p, notes := newProvider(context.Background(), g, true); p == nil || len(notes) != 0 {
+		t.Fatalf("github.com remote: provider = %v, notes = %v", p, notes)
+	}
+	for _, url := range []string{
+		"https://evil.example/acme/shop.git",
+		"https://github.com.evil.example/acme/shop.git",
+		"git@gitlab.com:acme/shop.git",
+	} {
+		r.Git("remote", "set-url", "origin", url)
+		if p, notes := newProvider(context.Background(), g, true); p != nil || len(notes) != 1 {
+			t.Errorf("remote %s: provider = %v, notes = %v", url, p, notes)
+		}
+	}
+}
+
+func TestRunExplainsALineOffline(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("billing.ts", `const total = items.reduce((s, i) => s + round(i, "line"), 0)`)
+	r.Commit("fix(billing): round per line item\n\nThe tax authority rounds per line.")
+	r.Write("billing.ts", `const total = items.reduce((s, i) => s + round(i, 'line'), 0);`)
+	r.Commit("style: prettier")
+	t.Chdir(r.Dir)
+
+	var out, errOut bytes.Buffer
+	if code := run(context.Background(), []string{"billing.ts:1", "--offline"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	for _, want := range []string{"fix(billing): round per line item", "The tax authority rounds per line.", "style: prettier (reformatted)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "remote") {
+		t.Errorf("--offline must not consult the code host at all:\n%s", out.String())
+	}
+
+	out.Reset()
+	if code := run(context.Background(), []string{"--json", "--offline", "billing.ts:1"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	var st struct {
+		Origin  struct{ Subject string }
+		Skipped []struct{ Reason string }
+	}
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st.Origin.Subject != "fix(billing): round per line item" || len(st.Skipped) != 1 {
+		t.Errorf("json = %s (%v)", out.String(), err)
+	}
+}
+
+func TestRunUsageErrors(t *testing.T) {
+	var out, errOut bytes.Buffer
+	cases := map[string][]string{
+		"no target":    {},
+		"two targets":  {"a:1", "b:2"},
+		"no line":      {"a.go"},
+		"unknown flag": {"--nope", "a:1"},
+		"bad line":     {"a.go:x"},
+	}
+	for name, args := range cases {
+		if code := run(context.Background(), args, &out, &errOut); code != 2 {
+			t.Errorf("%s: exit %d, want 2", name, code)
+		}
+	}
+}
+
+func TestRunRejectsRevisionsThatLookLikeOptions(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a.txt", "a")
+	r.Commit("init")
+	t.Chdir(r.Dir)
+	var out, errOut bytes.Buffer
+	code := run(context.Background(), []string{"--offline", "--rev=--output=" + filepath.Join(r.Dir, "pwned"), "a.txt:1"}, &out, &errOut)
+	if code != 1 {
+		t.Errorf("exit %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(r.Dir, "pwned")); err == nil {
+		t.Error("an option smuggled in as a revision was executed")
+	}
+}
+
+func TestVersion(t *testing.T) {
+	var out bytes.Buffer
+	if code := run(context.Background(), []string{"--version"}, &out, io.Discard); code != 0 || !strings.HasPrefix(out.String(), "warum ") {
+		t.Errorf("exit %d, %q", code, out.String())
+	}
+}

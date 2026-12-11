@@ -1,0 +1,4 @@
+/warum
+/dist/
+*.test
+coverage.out
