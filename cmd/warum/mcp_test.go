@@ -35,7 +35,7 @@ func call(t *testing.T, tool mcp.Tool, args string) (string, error) {
 func TestAgentsGetReadOnlyToolsOnly(t *testing.T) {
 	r := billingRepo(t)
 	ts := tools(t, r)
-	if len(ts) != 3 || ts["reasons_in_range"].Name == "" || ts["why_line"].Name == "" || ts["list_reasons"].Name == "" {
+	if len(ts) != 4 || ts["reasons_in_range"].Name == "" || ts["why_line"].Name == "" || ts["list_reasons"].Name == "" || ts["check_changes"].Name == "" {
 		t.Fatalf("tools = %v", ts)
 	}
 	for name, tool := range ts {
@@ -54,6 +54,9 @@ func TestAgentsGetReadOnlyToolsOnly(t *testing.T) {
 		}
 	}
 	if _, err := call(t, ts["why_line"], `{"path":"src/billing.ts","line":2}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(t, ts["check_changes"], `{}`); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := os.ReadDir(r.Dir)
@@ -164,4 +167,24 @@ func TestMCPCommandServesOverStdio(t *testing.T) {
 func quoteJSON(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func TestCheckChangesShowsAffectedReasonsInFull(t *testing.T) {
+	r, id := recordedRepo(t)
+	ts := tools(t, r)
+	out, err := call(t, ts["check_changes"], `{}`)
+	if err != nil || !strings.Contains(out, "no recorded reasons affected") {
+		t.Fatalf("clean: %q, %v", out, err)
+	}
+	editLine2(r)
+	out, err = call(t, ts["check_changes"], `{}`)
+	if err != nil || !strings.Contains(out, id+"  edited") || !strings.Contains(out, "--- .warum/"+id+".md ---\nPer line, like the tax authority.") {
+		t.Errorf("edited: %q, %v", out, err)
+	}
+	if out, _ := call(t, ts["check_changes"], `{"staged":true}`); !strings.Contains(out, "no recorded reasons affected") {
+		t.Errorf("staged: %q", out)
+	}
+	if _, err := call(t, ts["check_changes"], `{"base":"HEAD~5"}`); err == nil {
+		t.Error("unknown argument accepted")
+	}
 }

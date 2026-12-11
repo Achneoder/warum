@@ -63,6 +63,8 @@ warum [flags] <path>:<line>                 why is this line here?
 warum add <path>:<line>[-<end>] -m <reason>  record a reason for lines
 warum confirm <path>:<line>[-<end>]          record what the history says about them
 warum list [<path>]                         show all records and whether their code is still there
+warum check [--staged] [<base>]             report changes to code that has a recorded reason
+warum keep <id> [<path>:<line>[-<end>]]     the reason still holds: anchor it to the code as it is now
 warum mcp                                   serve read-only tools to AI agents (MCP, stdio)
 ```
 
@@ -96,11 +98,56 @@ the reason first for everyone, and follows the lines through reformatting, inser
 and file renames. If the code is edited later, the reason is still shown, with a
 warning that it may no longer hold.
 
+### Guarding changes
+
+`warum check` reports when a change edits or removes code that has a recorded reason,
+and exits with 1:
+
+```console
+$ warum check
+warum check: this change edits or removes code that has a recorded reason.
+
+  k3xq7mfa  edited  src/billing/total.ts:42
+            Rounded per line item because the tax authority does.
+
+Read the reason in .warum/k3xq7mfa.md. Then, in the same change:
+  - if it still holds:  warum keep k3xq7mfa   (anchors it to the code as it is now)
+  - if it no longer holds: delete .warum/k3xq7mfa.md
+Reviewers then see the reason next to the code.
+```
+
+Reformatting, moving code and editing the lines around it do not count. Once the record
+is kept or deleted in the same change, the check passes, and the reason shows up in the
+diff for reviewers.
+
+As a pre-commit hook (`.git/hooks/pre-commit`, or your hook manager's equivalent), so
+colleagues without `warum` are not blocked:
+
+```sh
+#!/bin/sh
+if command -v warum >/dev/null 2>&1; then exec warum check --staged; fi
+```
+
+In CI on pull requests (GitHub Actions; the full history is needed to find the merge base):
+
+```yaml
+- uses: actions/checkout@v5
+  with:
+    fetch-depth: 0
+- uses: actions/setup-go@v6
+  with:
+    go-version: stable
+- run: go run github.com/Achneoder/warum/cmd/warum@latest check "origin/$BASE"
+  env:
+    BASE: ${{ github.base_ref }}
+```
+
 ### With AI agents
 
 Agents are quick to remove code that looks unnecessary. `warum mcp` gives them the
 context first: a `reasons_in_range` tool to call before changing lines, `why_line` for
-the story of a line and `list_reasons`. The tools only read, and only inside the
+the story of a line, `list_reasons`, and `check_changes`, which runs `warum check` on
+the uncommitted changes before the agent finishes. The tools only read, and only inside the
 repository the server was started in. Recording reasons stays with people.
 
 For Claude Code, from the repository:
@@ -117,9 +164,10 @@ Other MCP clients take the same command in their configuration:
 
 ## Status
 
-**Stages 1–3 of the [roadmap](docs/concept.md#7-roadmap):** archaeology on GitHub
-repositories, confirmed reasons stored in the repository, and read-only tools for AI
-agents. Warnings before anchored code is removed, and editor integration (LSP), come next.
+**Stages 1–4 of the [roadmap](docs/concept.md#7-roadmap):** archaeology on GitHub
+repositories, confirmed reasons stored in the repository, read-only tools for AI agents,
+and a check for hooks and CI before anchored code is changed. Editor integration (LSP)
+comes next.
 
 - [Concept](docs/concept.md): problem, goals, non-goals, architecture, roadmap
 - [Architecture decisions](docs/adr/)

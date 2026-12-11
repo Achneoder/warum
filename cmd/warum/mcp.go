@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Achneoder/warum/internal/guard"
 	"github.com/Achneoder/warum/internal/history"
 	"github.com/Achneoder/warum/internal/knowledge"
 	"github.com/Achneoder/warum/internal/mcp"
@@ -21,7 +22,7 @@ import (
 
 const mcpInstructions = `warum explains why code looks the way it does, from the reasons people recorded in the repository (.warum/) and from history: the commit that gave a line its meaning, its pull request, review discussion and linked issues.
 
-Before you remove or rewrite code that looks unnecessary, odd or wrong, call reasons_in_range for those lines. If a recorded reason applies, keep the code or ask the user before changing it, and mention the reason. Use why_line to find out where a line came from when no reason is recorded.
+Before you remove or rewrite code that looks unnecessary, odd or wrong, call reasons_in_range for those lines. If a recorded reason applies, keep the code or ask the user before changing it, and mention the reason. Use why_line to find out where a line came from when no reason is recorded. Before you finish a change, call check_changes: it lists recorded reasons whose code your uncommitted changes edit or remove.
 
 These tools only read. Recording a reason is for people: suggest 'warum confirm <path>:<lines>' or 'warum add' to the user when you learned something worth keeping.`
 
@@ -186,6 +187,44 @@ func mcpTools(g *history.Git, offline bool) []mcp.Tool {
 					b.WriteString("No reasons recorded.\n")
 				}
 				for _, inv := range invalid {
+					fmt.Fprintf(&b, "Ignored %s: %v\n", inv.File, inv.Err)
+				}
+				return limit(render.SanitizeText(b.String())), nil
+			},
+		},
+		{
+			Name:  "check_changes",
+			Title: "Check changes against recorded reasons",
+			Description: "Lists the recorded reasons whose code the uncommitted changes (or only the staged ones) edit or remove, " +
+				"with each reason in full. Call it before finishing a change. If a reason is listed, tell the user: " +
+				"they decide whether it still holds ('warum keep <id>') or not (delete the record).",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{` +
+				`"staged":{"type":"boolean","description":"check only the staged changes"}},` +
+				`"additionalProperties":false}`),
+			Annotations: &mcp.Annotations{ReadOnlyHint: true, IdempotentHint: true},
+			Call: func(ctx context.Context, raw json.RawMessage) (string, error) {
+				var a struct{ Staged bool }
+				if err := strictDecode(raw, &a); err != nil {
+					return "", err
+				}
+				head := g.Head(ctx)
+				if head == "" {
+					return "No commits yet, so no recorded reasons.\n", nil
+				}
+				target := guard.Target{Root: g.Root}
+				if a.Staged {
+					target.Rev = history.Index
+				}
+				res, err := guard.Check(ctx, g, head, target)
+				if err != nil {
+					return "", err
+				}
+				var b strings.Builder
+				writeCheckText(&b, res)
+				for _, f := range res.Open() {
+					fmt.Fprintf(&b, "\n--- %s ---\n%s\n", knowledge.File(f.Record.ID), strings.TrimSpace(f.Record.Body))
+				}
+				for _, inv := range res.Invalid {
 					fmt.Fprintf(&b, "Ignored %s: %v\n", inv.File, inv.Err)
 				}
 				return limit(render.SanitizeText(b.String())), nil

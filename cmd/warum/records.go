@@ -164,21 +164,10 @@ func record(ctx context.Context, target, reason string, sources []string, stdout
 		return 1
 	}
 	store := &knowledge.Store{Root: g.Root, Git: g}
-	lines, ok := store.Lines(rel)
-	switch {
-	case !ok:
-		_, _ = fmt.Fprintf(stderr, "warum: cannot read %s (records anchor to regular files inside the repository)\n", rel)
-		return 1
-	case end > len(lines):
-		_, _ = fmt.Fprintf(stderr, "warum: %s has only %d lines\n", rel, len(lines))
+	anchor, err := newAnchor(ctx, store, rel, start, end)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "warum:", err)
 		return 2
-	case end-start >= knowledge.MaxAnchorLines:
-		_, _ = fmt.Fprintf(stderr, "warum: anchor at most %d lines; link to an ADR for larger reasons\n", knowledge.MaxAnchorLines)
-		return 2
-	}
-	anchor := knowledge.Anchor{Path: rel, Start: start, End: end, Fingerprint: knowledge.Fingerprint(lines[start-1 : end])}
-	if g.IsCleanTracked(ctx, rel) {
-		anchor.Commit = g.Head(ctx)
 	}
 	r := &knowledge.Record{
 		ID:        knowledge.NewID(),
@@ -272,6 +261,25 @@ type listRow struct {
 	Start  int             `json:"start"`
 	End    int             `json:"end"`
 	Reason string          `json:"reason"`
+}
+
+// newAnchor anchors to lines start..end of rel as they are in the working
+// tree.
+func newAnchor(ctx context.Context, store *knowledge.Store, rel string, start, end int) (knowledge.Anchor, error) {
+	lines, ok := store.Lines(rel)
+	switch {
+	case !ok:
+		return knowledge.Anchor{}, fmt.Errorf("cannot read %s (records anchor to regular files inside the repository)", rel)
+	case end > len(lines):
+		return knowledge.Anchor{}, fmt.Errorf("%s has only %d lines", rel, len(lines))
+	case end-start >= knowledge.MaxAnchorLines:
+		return knowledge.Anchor{}, fmt.Errorf("anchor at most %d lines; link to an ADR for larger reasons", knowledge.MaxAnchorLines)
+	}
+	a := knowledge.Anchor{Path: rel, Start: start, End: end, Fingerprint: knowledge.Fingerprint(lines[start-1 : end])}
+	if store.Git.IsCleanTracked(ctx, rel) {
+		a.Commit = store.Git.Head(ctx)
+	}
+	return a, nil
 }
 
 // sourcesOf lists where the story's information came from, as links where

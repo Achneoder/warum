@@ -11,3 +11,4 @@
 | [0007](0007-send-credentials-only-to-their-host.md)         | Send credentials only to the host they belong to          | accepted |
 | [0008](0008-record-format-and-anchoring.md)                 | Record format and anchoring                               | accepted |
 | [0009](0009-offer-read-only-tools-to-agents.md)             | Offer read-only tools to agents, scoped to one repository | accepted |
+| [0010](0010-guard-anchored-code-in-changes.md)              | Guard anchored code in changes                            | accepted |
