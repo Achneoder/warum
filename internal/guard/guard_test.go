@@ -139,12 +139,18 @@ func TestDeletingTheFileIsReported(t *testing.T) {
 	wantOne(t, check(t, r, g, Target{}), Removed, false)
 }
 
-func TestRemovingOneOfTwoIdenticalLinesIsReported(t *testing.T) {
-	// "\treturn nil" (line 9) also appears as line 3. Removing the anchored
-	// one must not pass because the other copy still matches.
+func TestChangingOneOfTwoIdenticalLinesIsReported(t *testing.T) {
+	// "\treturn nil" (line 9) also appears as line 3. Replacing or removing
+	// the anchored one must not pass because the other copy still matches.
 	r, g, _ := setup(t, 9, 9)
 	r.Write("pay.go", with(code, 8, "\treturn refunds.Start(c)")...)
 	res := check(t, r, g, Target{})
+	if len(res.Findings) != 1 || res.Findings[0].Effect != Edited {
+		t.Fatalf("findings = %+v, want the anchored copy reported as edited", res.Findings)
+	}
+
+	r.Write("pay.go", append(append([]string{}, code[:8]...), code[9:]...)...)
+	res = check(t, r, g, Target{})
 	if len(res.Findings) != 1 || res.Findings[0].Effect != Removed {
 		t.Fatalf("findings = %+v, want the anchored copy reported as removed", res.Findings)
 	}

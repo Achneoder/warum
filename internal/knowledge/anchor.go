@@ -82,17 +82,22 @@ func Resolve(ctx context.Context, a Anchor, src Source) Location {
 			if !ok {
 				// Deleted where they were; maybe moved within the file.
 				if haveLines {
-					if at := find(lines, n, a.Fingerprint, a.Start); at > 0 {
+					if at := findAdded(diffs, a.Path, lines, n, a.Fingerprint, a.Start); at > 0 {
 						return Location{State: Current, Path: a.Path, Start: at, End: at + n - 1}
 					}
 				}
 				return Location{State: Lost}
 			}
-			// History says where the lines went; only they count. A copy
-			// elsewhere must not hide that they were edited.
-			if newLines, ok := src.Lines(newPath); ok && start+n-1 <= len(newLines) &&
-				Fingerprint(newLines[start-1:start-1+n]) == a.Fingerprint {
-				return Location{State: Current, Path: newPath, Start: start, End: start + n - 1}
+			// History says where the lines went. Only they count, or the
+			// same lines added elsewhere by the change (a move); an
+			// untouched copy must not hide that they were edited.
+			if newLines, ok := src.Lines(newPath); ok {
+				if start+n-1 <= len(newLines) && Fingerprint(newLines[start-1:start-1+n]) == a.Fingerprint {
+					return Location{State: Current, Path: newPath, Start: start, End: start + n - 1}
+				}
+				if at := findAdded(diffs, newPath, newLines, n, a.Fingerprint, start); at > 0 {
+					return Location{State: Current, Path: newPath, Start: at, End: at + n - 1}
+				}
 			}
 			// Some of the lines were edited: the reason may be stale.
 			return Location{State: Changed, Path: newPath, Start: start, End: end}
@@ -106,6 +111,29 @@ func Resolve(ctx context.Context, a Anchor, src Source) Location {
 		}
 	}
 	return Location{State: Lost}
+}
+
+// findAdded is find restricted to windows of lines that the change added
+// to path: where lines that disappeared from their place were moved to.
+func findAdded(diffs []history.FileDiff, path string, lines []string, n int, fp string, hint int) int {
+	best, bestDist := 0, 0
+	for _, fd := range diffs {
+		if fd.NewPath != path {
+			continue
+		}
+		for _, h := range fd.Hunks {
+			for at := h.NewStart; at+n <= h.NewStart+h.NewLines && at+n-1 <= len(lines); at++ {
+				if at < 1 || Fingerprint(lines[at-1:at-1+n]) != fp {
+					continue
+				}
+				dist := max(at-hint, hint-at)
+				if best == 0 || dist < bestDist {
+					best, bestDist = at, dist
+				}
+			}
+		}
+	}
+	return best
 }
 
 // find returns the 1-based start of an n-line window of lines whose

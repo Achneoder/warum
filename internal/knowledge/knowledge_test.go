@@ -531,3 +531,36 @@ func TestUpdateRefusesARecordItWouldNotLoadAndKeepsTheOld(t *testing.T) {
 		t.Errorf("the existing record was damaged: %+v", records)
 	}
 }
+
+func TestAnchorFollowsABlockMovedWithinTheFile(t *testing.T) {
+	r := gittest.New(t)
+	code := []string{"func a() {", "\tif c.Expired() {", "\t\treturn nil", "\t}", "\tcharge(c)", "\tlog(c)", "}"}
+	r.Write("x.go", code...)
+	commit := r.Commit("x")
+	g, _ := history.Open(context.Background(), r.Dir)
+	s := &Store{Root: r.Dir, Git: g}
+	a := Anchor{Path: "x.go", Start: 2, End: 4, Fingerprint: Fingerprint(code[1:4]), Commit: commit}
+	r.Write("x.go", "func a() {", "\tcharge(c)", "\tlog(c)", "\tif c.Expired() {", "\t\treturn nil", "\t}", "}")
+	if l := resolve(t, s, a); l.State != Current || l.Start != 4 || l.End != 6 {
+		t.Errorf("location = %+v, want the moved block at 4-6", l)
+	}
+	// Moved, with other lines put in its old place.
+	r.Write("x.go", "func a() {", "\tmetrics.Inc()", "\t// see below", "\tcharge(c)", "\tlog(c)", "}", "", "func expired(c) {", "\tif c.Expired() {", "\t\treturn nil", "\t}", "}")
+	if l := resolve(t, s, a); l.State != Current || l.Start != 9 || l.End != 11 {
+		t.Errorf("location = %+v, want the moved block at 9-11", l)
+	}
+}
+
+func TestADeletedAnchorIsNotHiddenByAnUntouchedCopy(t *testing.T) {
+	r := gittest.New(t)
+	code := []string{"func a() error {", "\treturn nil", "}", "", "func b() error {", "\tflush()", "\treturn nil", "}"}
+	r.Write("x.go", code...)
+	commit := r.Commit("x")
+	g, _ := history.Open(context.Background(), r.Dir)
+	s := &Store{Root: r.Dir, Git: g}
+	a := Anchor{Path: "x.go", Start: 7, End: 7, Fingerprint: Fingerprint(code[6:7]), Commit: commit}
+	r.Write("x.go", append(append([]string(nil), code[:6]...), code[7:]...)...)
+	if l := resolve(t, s, a); l.State != Lost {
+		t.Errorf("location = %+v, want lost", l)
+	}
+}
