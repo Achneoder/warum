@@ -32,15 +32,17 @@ const (
 func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("warum harvest", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	all := fs.Bool("all", false, "list every answered discussion, not only answered questions on code that landed")
+	all := fs.Bool("all", false, "list every answered discussion, also those started by a bot or on lines not found")
 	reason := fs.String("m", "", "your summary of the reason, instead of quoting the discussion (one discussion only)")
 	noCache := fs.Bool("no-cache", false, "do not read or write cached code host responses")
 	fs.Usage = func() {
 		_, _ = fmt.Fprintln(stderr, "Usage: warum harvest [--all] <pull request>")
 		_, _ = fmt.Fprintln(stderr, "       warum harvest <pull request> <discussion>... [-m <reason>]")
-		_, _ = fmt.Fprintln(stderr, "\nLists review discussions of a pull request in which a question about")
-		_, _ = fmt.Fprintln(stderr, "lines was answered. Given discussion numbers, records each as the")
-		_, _ = fmt.Fprintln(stderr, "reason for those lines, quoting it unless -m gives your own words.")
+		_, _ = fmt.Fprintln(stderr, "\nLists review discussions of a pull request that a person started on")
+		_, _ = fmt.Fprintln(stderr, "lines and someone else answered, with where those lines are now, also")
+		_, _ = fmt.Fprintln(stderr, "when the pull request changed them in answer. Given discussion numbers,")
+		_, _ = fmt.Fprintln(stderr, "records each as the reason for those lines, quoting it unless -m gives")
+		_, _ = fmt.Fprintln(stderr, "your own words.")
 		fs.PrintDefaults()
 	}
 	positional, err := parseInterspersed(fs, args)
@@ -92,18 +94,15 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	store := &knowledge.Store{Root: g.Root, Git: g}
 	src := harvest.Memo(store)
-	answered := harvest.Answered(harvest.Threads(comments))
+	fix := &harvest.Fix{Ends: []string{p.MergeCommit, p.Head}, Read: revisions(g, provider)}
+	threads := harvest.Threads(comments)
+	answered := harvest.Answered(threads)
 
 	if len(take) == 0 {
-		var cands []harvest.Candidate
-		for _, c := range answered {
-			if *all || c.Wanted() {
-				cands = append(cands, harvest.Locate(ctx, c, src))
-			}
-		}
+		cands := harvest.Candidates(ctx, threads, src, fix, *all)
 		listCandidates(stdout, p, cands, *all)
 		if more := len(answered) - len(cands); more > 0 {
-			_, _ = fmt.Fprintf(stdout, "\n%d more answered discussion(s) started by a bot, asking nothing, or about lines changed later: warum harvest %d --all\n", more, pr)
+			_, _ = fmt.Fprintf(stdout, "\n%d more answered discussion(s) started by a bot or on lines not found in the working tree: warum harvest %d --all\n", more, pr)
 		}
 		return 0
 	}
@@ -132,7 +131,7 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			_, _ = fmt.Fprintf(stderr, "warum harvest: %s has no answered discussion %d on lines of the new code\n", refOf(p), n)
 			return 1
 		}
-		c = harvest.Locate(ctx, c, src)
+		c = harvest.Locate(ctx, c, src, fix)
 		if c.Location.State != knowledge.Current {
 			_, _ = fmt.Fprintf(stderr, "warum harvest: the lines of discussion %d %s; record a reason with 'warum add' instead\n", n, stateText(c.Location.State))
 			return 1
@@ -212,7 +211,7 @@ func stateText(s knowledge.State) string {
 func listCandidates(w io.Writer, p *forge.PullRequest, cands []harvest.Candidate, all bool) {
 	title := render.Sanitize(p.Title)
 	if len(cands) == 0 {
-		what := "answered questions about code that landed"
+		what := "answered discussions on code that landed"
 		if all {
 			what = "answered discussions"
 		}
@@ -232,14 +231,14 @@ func listCandidates(w io.Writer, p *forge.PullRequest, cands []harvest.Candidate
 			}
 		}
 		var flags []string
-		if c.Outdated {
+		switch {
+		case c.Followed:
+			flags = append(flags, "the pull request changed these lines after the review; shown as it left them")
+		case c.Outdated:
 			flags = append(flags, "the pull request changed these lines afterwards")
 		}
-		switch {
-		case c.Root().AuthorIsBot:
+		if c.Root().AuthorIsBot {
 			flags = append(flags, "started by a bot")
-		case !c.Asks:
-			flags = append(flags, "no question")
 		}
 		_, _ = fmt.Fprintf(w, "\n  [%d] %s\n", c.N, where)
 		if len(flags) > 0 {
@@ -333,3 +332,36 @@ func openHere(ctx context.Context) (*history.Git, error) {
 
 // harvestProvider connects to the code host; tests replace it.
 var harvestProvider = newProvider
+
+// revisions reads files as they were in a commit: from this clone, else
+// from the code host if it can (a squash merge leaves a pull request's
+// commits out of the clone). Each file is read once.
+func revisions(g *history.Git, p forge.Provider) harvest.Revisions {
+	type key struct{ commit, path string }
+	seen := map[key][]string{}
+	return func(ctx context.Context, commit, path string) ([]string, bool) {
+		if !knowledge.ValidPath(path) {
+			return nil, false
+		}
+		k := key{commit, path}
+		if lines, ok := seen[k]; ok {
+			return lines, lines != nil
+		}
+		seen[k] = nil
+		data, err := g.ReadFile(ctx, commit, path, maxRevisionSize)
+		if err != nil && !errors.Is(err, history.ErrTooLarge) {
+			if fr, ok := p.(forge.FileReader); ok {
+				data, err = fr.FileAt(ctx, commit, path)
+			}
+		}
+		if err != nil || len(data) > maxRevisionSize {
+			return nil, false
+		}
+		lines := knowledge.SplitLines(string(data))
+		seen[k] = lines
+		return lines, true
+	}
+}
+
+// maxRevisionSize bounds the files compared to follow reviewed lines.
+const maxRevisionSize = forge.MaxFileSize

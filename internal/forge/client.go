@@ -73,24 +73,6 @@ func (c *apiClient) getJSON(ctx context.Context, path string, maxAge time.Durati
 	return nil
 }
 
-// getCached fetches path, cached for maxAge, without decoding it.
-func (c *apiClient) getCached(ctx context.Context, path string, maxAge time.Duration) ([]byte, error) {
-	key := c.base + path
-	if c.cache != nil {
-		if b, ok := c.cache.Get(key, maxAge); ok {
-			return b, nil
-		}
-	}
-	body, err := c.get(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	if c.cache != nil {
-		_ = c.cache.Put(key, body)
-	}
-	return body, nil
-}
-
 func (c *apiClient) get(ctx context.Context, path string) ([]byte, error) {
 	body, _, err := c.do(ctx, path)
 	return body, err
@@ -114,6 +96,11 @@ func (c *apiClient) getList(ctx context.Context, path string, out any) (int, err
 }
 
 func (c *apiClient) do(ctx context.Context, path string) ([]byte, http.Header, error) {
+	return c.doLimit(ctx, path, maxResponseSize)
+}
+
+// doLimit is do reading at most limit bytes of the response.
+func (c *apiClient) doLimit(ctx context.Context, path string, limit int64) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
 	if err != nil {
 		return nil, nil, err
@@ -128,7 +115,7 @@ func (c *apiClient) do(ctx context.Context, path string) ([]byte, http.Header, e
 		return nil, nil, fmt.Errorf("%s at %s unreachable: %w", c.name, c.host, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return nil, nil, err
 	}

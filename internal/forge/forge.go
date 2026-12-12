@@ -24,6 +24,11 @@ type PullRequest struct {
 	State    string     `json:"state"`
 	Author   string     `json:"author,omitempty"`
 	MergedAt *time.Time `json:"merged_at,omitempty"`
+	// Head is the pull request's last commit, and MergeCommit the commit
+	// that brought it in once merged (a merge or squash commit): full
+	// names, or empty where the host does not say.
+	Head        string `json:"-"`
+	MergeCommit string `json:"-"`
 }
 
 // IsMergeRequest reports whether the host calls it a merge request.
@@ -101,4 +106,31 @@ type Provider interface {
 	PullNumberFromCommit(subject, message string) (int, bool)
 	// CommitURL is the web page of a commit.
 	CommitURL(sha string) string
+}
+
+// MaxFileSize bounds the files a FileReader reads.
+const MaxFileSize = 1 << 20
+
+// ErrFileTooLarge is returned for files above MaxFileSize.
+var ErrFileTooLarge = errors.New("file too large to compare")
+
+// FileReader is implemented by providers that can read a file as it was in
+// a commit of the repository, which a clone may lack: the commits of a
+// squash-merged pull request.
+type FileReader interface {
+	FileAt(ctx context.Context, commit, path string) ([]byte, error)
+}
+
+// validFilePath reports whether path is a plain relative path, fit to put
+// in an API request.
+func validFilePath(path string) bool {
+	if strings.ContainsAny(path, "\\?#\x00") {
+		return false
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }

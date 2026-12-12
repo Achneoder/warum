@@ -122,8 +122,7 @@ warning that it may no longer hold.
 
 ### Keeping what reviews explained
 
-When a review asked why some lines are the way they are and got an answer,
-`warum harvest` keeps it:
+When a review discussed some lines and got an answer, `warum harvest` keeps it:
 
 ```console
 $ warum harvest 412
@@ -138,9 +137,10 @@ $ warum harvest 412 3
 ```
 
 The second command records the discussion as the reason for those lines, quoting it (or
-your own words with `-m`), if the lines are still there unchanged. `--all` also lists
-answered discussions that asked nothing, were started by a bot, or are about lines the
-pull request changed later.
+your own words with `-m`), if the lines are still there unchanged. When the pull request
+changed the lines in answer, the discussion is followed to what it made of them
+([ADR 0017](docs/adr/0017-follow-reviewed-lines-through-the-fix.md)). `--all` also lists
+discussions started by a bot and those whose lines are not found.
 
 On GitLab, give the merge request as `!412`.
 

@@ -195,3 +195,69 @@ func TestFollowMapsWhereDeletedLinesWere(t *testing.T) {
 		t.Errorf("at the end: at %d, want 4", got.At)
 	}
 }
+
+func TestBecameFollowsReviewedLinesToWhatTheFixLeftOfThem(t *testing.T) {
+	before := []string{
+		"package tax",          // 1
+		"",                     // 2
+		"func total() int {",   // 3
+		"\tsum := 0",           // 4  reviewed
+		"\tsum += round(item)", // 5  reviewed
+		"\treturn sum",         // 6
+		"}",                    // 7
+	}
+	reviewed := Location{Path: "tax.go", Start: 4, End: 5}
+	edit := func(f func(l []string) []string) []string {
+		return f(append([]string(nil), before...))
+	}
+	tests := []struct {
+		name  string
+		after []string
+		want  Location
+		ok    bool
+	}{
+		{
+			name:  "untouched lines are current and shift with lines above",
+			after: edit(func(l []string) []string { return append(l[:2], append([]string{"import \"math\"", ""}, l[2:]...)...) }),
+			want:  Location{State: Current, Path: "tax.go", Start: 6, End: 7},
+			ok:    true,
+		},
+		{
+			name: "rewritten lines are changed and widened to the new lines",
+			after: edit(func(l []string) []string {
+				return append(l[:4], append([]string{"\tfor _, item := range items {", "\t\tsum += round(item)", "\t}"}, l[5:]...)...)
+			}),
+			want: Location{State: Changed, Path: "tax.go", Start: 4, End: 7},
+			ok:   true,
+		},
+		{
+			name:  "deleted lines are not followed",
+			after: edit(func(l []string) []string { return append(l[:3], l[5:]...) }),
+			ok:    false,
+		},
+		{
+			name: "a rewrite too large to point at is not followed",
+			after: edit(func(l []string) []string {
+				grown := make([]string, MaxAnchorLines+5)
+				for i := range grown {
+					grown[i] = "\t// filler " + strings.Repeat("x", i)
+				}
+				return append(l[:3], append(grown, l[5:]...)...)
+			}),
+			ok: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := Became(before, tt.after, reviewed)
+			if ok != tt.ok || (ok && got != tt.want) {
+				t.Errorf("Became = %+v, %v; want %+v, %v", got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+	for _, bad := range []Location{{Path: "tax.go", Start: 0, End: 1}, {Path: "tax.go", Start: 3, End: 2}, {Path: "tax.go", Start: 6, End: 8}} {
+		if got, ok := Became(before, before, bad); ok {
+			t.Errorf("Became(%+v) = %+v on lines the file does not have", bad, got)
+		}
+	}
+}

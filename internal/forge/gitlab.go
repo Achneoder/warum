@@ -91,13 +91,16 @@ var projectBot = regexp.MustCompile(`^(project|group)_\d+_bot(_[0-9a-f]+)?$`)
 func (u glUser) isBot() bool { return u.Bot || projectBot.MatchString(u.Username) }
 
 type glMergeRequest struct {
-	IID         int        `json:"iid"`
-	Title       string     `json:"title"`
-	Description string     `json:"description"`
-	WebURL      string     `json:"web_url"`
-	State       string     `json:"state"`
-	MergedAt    *time.Time `json:"merged_at"`
-	Author      glUser     `json:"author"`
+	IID          int        `json:"iid"`
+	Title        string     `json:"title"`
+	Description  string     `json:"description"`
+	WebURL       string     `json:"web_url"`
+	State        string     `json:"state"`
+	MergedAt     *time.Time `json:"merged_at"`
+	Author       glUser     `json:"author"`
+	SHA          string     `json:"sha"`
+	MergeCommit  string     `json:"merge_commit_sha"`
+	SquashCommit string     `json:"squash_commit_sha"`
 }
 
 func (m glMergeRequest) convert() PullRequest {
@@ -108,8 +111,22 @@ func (m glMergeRequest) convert() PullRequest {
 	case "locked":
 		state = "closed"
 	}
-	return PullRequest{Number: m.IID, Ref: fmt.Sprintf("!%d", m.IID), Title: m.Title, Body: m.Description, URL: m.WebURL,
+	pr := PullRequest{Number: m.IID, Ref: fmt.Sprintf("!%d", m.IID), Title: m.Title, Body: m.Description, URL: m.WebURL,
 		State: state, Author: m.Author.Username, MergedAt: m.MergedAt}
+	if history.IsSHA(m.SHA) {
+		pr.Head = m.SHA
+	}
+	if state == "merged" {
+		// A merge request merged with a merge commit names it; one
+		// squashed onto the target without one names the squash commit.
+		for _, c := range []string{m.MergeCommit, m.SquashCommit} {
+			if history.IsSHA(c) {
+				pr.MergeCommit = c
+				break
+			}
+		}
+	}
+	return pr
 }
 
 // ours reports whether a web URL is that of an object of this project
@@ -240,8 +257,7 @@ func (c *GitLab) fileAt(ctx context.Context, sha, path string, files map[string]
 		return nil
 	}
 	files[key] = nil
-	api := c.projectPath("/repository/files/" + url.PathEscape(path) + "/raw?ref=" + sha)
-	body, err := c.getCached(ctx, api, ttlPullsFound)
+	body, err := c.FileAt(ctx, sha, path)
 	if err != nil {
 		return nil
 	}
@@ -396,3 +412,29 @@ func (c *GitLab) PullNumberFromCommit(_, message string) (int, bool) {
 }
 
 func (c *GitLab) projectPath(suffix string) string { return "/projects/" + c.project + suffix }
+
+// FileAt implements FileReader. Commits do not change, so the answer is
+// kept long.
+func (c *GitLab) FileAt(ctx context.Context, commit, path string) ([]byte, error) {
+	if !history.IsSHA(commit) || !validFilePath(path) {
+		return nil, fmt.Errorf("invalid file %s:%s", commit, path)
+	}
+	api := c.projectPath("/repository/files/" + url.PathEscape(path) + "/raw?ref=" + commit)
+	key := c.base + api
+	if c.cache != nil {
+		if b, ok := c.cache.Get(key, ttlPullsFound); ok && len(b) <= MaxFileSize {
+			return b, nil
+		}
+	}
+	body, _, err := c.doLimit(ctx, api, MaxFileSize+1)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > MaxFileSize {
+		return nil, ErrFileTooLarge
+	}
+	if c.cache != nil {
+		_ = c.cache.Put(key, body)
+	}
+	return body, nil
+}

@@ -48,3 +48,34 @@ func mapPoint(hunks []history.Hunk, at, oldLen, newLen int) int {
 	}
 	return at
 }
+
+// Became returns what the lines at loc of the version before became in
+// the version after: where history puts them, widened to all the lines of
+// every hunk that replaced them or inserted between them, as when an
+// author rewrites reviewed lines. It is Current if no hunk touched them,
+// else Changed; ok is false if they were deleted with nothing in their
+// place, or what they became is longer than an anchor may be.
+func Became(before, after []string, loc Location) (Location, bool) {
+	if loc.Start < 1 || loc.End < loc.Start || loc.End > len(before) {
+		return Location{}, false
+	}
+	hunks := diffLines(before, after)
+	diffs := []history.FileDiff{{OldPath: loc.Path, NewPath: loc.Path, Hunks: hunks}}
+	_, start, end, ok := mapRange(diffs, loc.Path, loc.Start, loc.End)
+	if !ok {
+		return Location{}, false
+	}
+	if !Touched(diffs, loc) {
+		return Location{State: Current, Path: loc.Path, Start: start, End: start + loc.End - loc.Start}, true
+	}
+	for _, h := range hunks {
+		if HunkOverlaps(h, loc) && h.NewLines > 0 {
+			start = min(start, h.NewStart)
+			end = max(end, h.NewStart+h.NewLines-1)
+		}
+	}
+	if end-start >= MaxAnchorLines || end > len(after) {
+		return Location{}, false
+	}
+	return Location{State: Changed, Path: loc.Path, Start: start, End: end}, true
+}

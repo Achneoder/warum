@@ -213,7 +213,7 @@ func TestHarvestPointsToDiscussionsItLeftOut(t *testing.T) {
 	_, host := reviewedRepo(t)
 	host.comments[0].Author, host.comments[0].AuthorIsBot = "Copilot", true
 	out, _, code := runCmd(t, "harvest", "412")
-	if code != 0 || !strings.Contains(out, "has no answered questions") || !strings.Contains(out, "1 more answered discussion(s)") {
+	if code != 0 || !strings.Contains(out, "has no answered discussions on code that landed") || !strings.Contains(out, "1 more answered discussion(s)") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 	out, _, _ = runCmd(t, "harvest", "412", "--all")
@@ -357,5 +357,80 @@ func TestHarvestTakesGitLabMergeRequests(t *testing.T) {
 	}
 	if body := records(t, r)[0].Body; !strings.Contains(body, "Quoted from the review of !412.") {
 		t.Errorf("body:\n%s", body)
+	}
+}
+
+// fileHost is a code host that can also serve files as they were.
+type fileHost struct {
+	fakeHost
+	files map[string]string
+	reads int
+}
+
+func (f *fileHost) FileAt(_ context.Context, commit, path string) ([]byte, error) {
+	f.reads++
+	if s, ok := f.files[commit+":"+path]; ok {
+		return []byte(s), nil
+	}
+	return nil, forge.ErrNotFound
+}
+
+func TestRevisionsReadTheCloneFirstThenTheHostOnceEach(t *testing.T) {
+	r := billingRepo(t)
+	head := r.Git("rev-parse", "HEAD")
+	const squashed = "5555555555555555555555555555555555555555"
+	g, err := history.Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &fileHost{files: map[string]string{squashed + ":src/billing.ts": "a\nb\n"}}
+	read := revisions(g, host)
+	ctx := context.Background()
+
+	if lines, ok := read(ctx, head, "src/billing.ts"); !ok || len(lines) != 3 || host.reads != 0 {
+		t.Errorf("a commit of the clone: %q %v, %d host reads", lines, ok, host.reads)
+	}
+	for range 2 {
+		if lines, ok := read(ctx, squashed, "src/billing.ts"); !ok || strings.Join(lines, "|") != "a|b" {
+			t.Errorf("a commit only the host has: %q %v", lines, ok)
+		}
+	}
+	if _, ok := read(ctx, squashed, "src/gone.ts"); ok {
+		t.Error("a file nobody has was read")
+	}
+	read(ctx, squashed, "src/gone.ts")
+	if host.reads != 2 {
+		t.Errorf("%d host reads, want each file asked once", host.reads)
+	}
+	for _, bad := range []string{"../outside", "/etc/passwd", ""} {
+		if _, ok := read(ctx, squashed, bad); ok {
+			t.Errorf("read %q", bad)
+		}
+	}
+	if host.reads != 2 {
+		t.Errorf("invalid paths reached the host: %d reads", host.reads)
+	}
+	if _, ok := revisions(g, &fakeHost{})(ctx, squashed, "src/billing.ts"); ok {
+		t.Error("a host that cannot serve files served one")
+	}
+}
+
+func TestHarvestRecordsADiscussionOnTheLinesThePullRequestMadeOfIt(t *testing.T) {
+	r, host := reviewedRepo(t)
+	first, head := r.Git("rev-parse", "HEAD~1"), r.Git("rev-parse", "HEAD")
+	host.pr.Head = head
+	c := &host.comments[0]
+	c.Line, c.CommitID, c.OriginalCommitID = 0, first, first // outdated: written on the first version
+	c.DiffHunk = "@@ -1,2 +1,2 @@\n export function total(items) {\n+  return items.reduce((s, i) => s + round(i), 0);"
+	out, errOut, code := runCmd(t, "harvest", "412")
+	if code != 0 || !strings.Contains(out, "src/billing.ts:2") || !strings.Contains(out, "changed these lines after the review") {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	if out, errOut, code = runCmd(t, "harvest", "412", "1"); code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	recs := records(t, r)
+	if len(recs) != 1 || recs[0].Anchors[0].Start != 2 || recs[0].Anchors[0].End != 2 {
+		t.Fatalf("records = %+v", recs)
 	}
 }

@@ -1,6 +1,7 @@
 # 0012. Harvest reasons from review discussions
 
-Status: accepted · Date: 2026-12-12
+Status: accepted, amended by [ADR 0017](0017-follow-reviewed-lines-through-the-fix.md) ·
+Date: 2026-12-12
 
 ## Context
 
