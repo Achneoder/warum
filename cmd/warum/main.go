@@ -33,6 +33,7 @@ Usage:
   warum add <path>:<line>[-<end>] -m <reason> [--source <url>]...
   warum confirm <path>:<line>[-<end>] [-m <reason>]
   warum list [<path prefix>]
+  warum mcp [--offline]
 
 The first form shows the reasons recorded for the line, then follows the
 line back past commits that only reformatted or moved it to the commit that
@@ -41,8 +42,9 @@ about the line and linked issues.
 
 'add' records a reason for lines in the repository's .warum directory,
 'confirm' records what the history says about them, and 'list' shows all
-records and whether their code is still there. Run 'warum <command> -h' for
-a command's flags.
+records and whether their code is still there. 'mcp' serves read-only
+tools to AI agents over the Model Context Protocol. Run 'warum <command> -h'
+for a command's flags.
 
 Flags:
 `
@@ -65,6 +67,7 @@ var commands = map[string]func(context.Context, []string, io.Writer, io.Writer) 
 	"add":     runAdd,
 	"confirm": runConfirm,
 	"list":    runList,
+	"mcp":     runMCP,
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
