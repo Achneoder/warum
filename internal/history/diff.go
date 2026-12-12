@@ -15,6 +15,9 @@ type FileDiff struct {
 	OldPath string
 	NewPath string
 	Hunks   []Hunk
+	// Binary is set when git showed no lines, only that the file changed:
+	// binary content, or a file marked -diff in .gitattributes.
+	Binary bool
 }
 
 // Hunk is one contiguous change, without context lines.
@@ -43,6 +46,8 @@ func (g *Git) Diff(ctx context.Context, from, to string) ([]FileDiff, error) {
 // hunks with no context lines that are not merged (diff.interHunkContext).
 var diffOptions = []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv",
 	"--src-prefix=a/", "--dst-prefix=b/", "-M", "-U0", "--inter-hunk-context=0"}
+
+var binaryChange = regexp.MustCompile(`^Binary files ("a/.*"|a/.*|/dev/null) and ("b/.*"|b/.*|/dev/null) differ$`)
 
 var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
@@ -86,6 +91,11 @@ func parseDiff(out []byte) ([]FileDiff, error) {
 			cur.OldPath = diffPath(strings.TrimPrefix(l, "--- "), "a/")
 		case strings.HasPrefix(l, "+++ "):
 			cur.NewPath = diffPath(strings.TrimPrefix(l, "+++ "), "b/")
+		case strings.HasPrefix(l, "Binary files "):
+			if m := binaryChange.FindStringSubmatch(l); m != nil {
+				cur.OldPath, cur.NewPath = diffPath(m[1], "a/"), diffPath(m[2], "b/")
+				cur.Binary = true
+			}
 		case strings.HasPrefix(l, "@@ "):
 			m := hunkHeader.FindStringSubmatch(l)
 			if m == nil {

@@ -367,3 +367,36 @@ func TestRemoteURLAppliesInsteadOf(t *testing.T) {
 		t.Error("missing remote accepted")
 	}
 }
+
+func TestParseDiffKeepsThePathsOfBinaryChanges(t *testing.T) {
+	// Files marked -diff in .gitattributes, or containing NUL bytes, get no
+	// hunks; their paths must still be known so callers can be cautious.
+	out := strings.Join([]string{
+		"diff --git a/del.txt b/del.txt",
+		"deleted file mode 100644",
+		"index 587be6b..0000000",
+		"Binary files a/del.txt and /dev/null differ",
+		"diff --git a/gen.txt b/gen.txt",
+		"index 422c2b7..55dce13 100644",
+		"Binary files a/gen.txt and b/gen.txt differ",
+		"diff --git \"a/sp ace.bin\" \"b/sp ace.bin\"",
+		"Binary files \"a/sp ace.bin\" and \"b/sp ace.bin\" differ",
+	}, "\n")
+	files, err := parseDiff([]byte(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []FileDiff{
+		{OldPath: "del.txt", NewPath: "", Binary: true},
+		{OldPath: "gen.txt", NewPath: "gen.txt", Binary: true},
+		{OldPath: "sp ace.bin", NewPath: "sp ace.bin", Binary: true},
+	}
+	if len(files) != len(want) {
+		t.Fatalf("files = %+v", files)
+	}
+	for i, w := range want {
+		if f := files[i]; f.OldPath != w.OldPath || f.NewPath != w.NewPath || f.Binary != w.Binary {
+			t.Errorf("file %d = %+v, want %+v", i, f, w)
+		}
+	}
+}
