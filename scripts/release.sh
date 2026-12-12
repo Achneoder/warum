@@ -46,6 +46,10 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 wi
   [[ $os == windows ]] && bin=warum.exe
   GOOS=$os GOARCH=$arch go build -ldflags "-s -w -buildid= -X main.version=$version" -o "$dir/$bin" ./cmd/warum
   cp LICENSE README.md CHANGELOG.md "$dir/"
+  # Modes and times are set, so that neither the builder's umask nor the
+  # build time reaches the archive.
+  chmod 0755 "$dir" "$dir/$bin"
+  chmod 0644 "$dir/LICENSE" "$dir/README.md" "$dir/CHANGELOG.md"
   find "$dir" -exec touch -h -d "@$epoch" {} +
   if [[ $os == windows ]]; then
     (cd "$work" && find "$name" -print | LC_ALL=C sort | zip -q -X -D -@ "$name.zip")
