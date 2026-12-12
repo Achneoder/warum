@@ -195,6 +195,24 @@ func TestClassify(t *testing.T) {
 			path: "password-reset.service.ts", line: 31, want: true, reason: "moved and adapted", old: "auth.controller.ts", oldLn: 88,
 		},
 		{
+			name: "a line removed in several places is not followed to an arbitrary one",
+			diffs: []FileDiff{
+				diffOf("a.ts", Hunk{OldStart: 4, OldLines: 1, NewStart: 3, NewLines: 0, Removed: []string{"    accountId: string,"}}),
+				diffOf("b.ts", Hunk{OldStart: 9, OldLines: 1, NewStart: 8, NewLines: 0, Removed: []string{"  accountId: string,"}}),
+				diffOf("c.ts", Hunk{NewStart: 2, NewLines: 1, Added: []string{"  accountId: string,"}}),
+			},
+			path: "c.ts", line: 2, want: false,
+		},
+		{
+			name: "an adapted line resembling several removed lines equally is not followed",
+			diffs: []FileDiff{
+				diffOf("a.ts", Hunk{OldStart: 4, OldLines: 1, NewStart: 3, NewLines: 0, Removed: []string{"    void this.sendResetEmail(dto.email);"}}),
+				diffOf("b.ts", Hunk{OldStart: 9, OldLines: 1, NewStart: 8, NewLines: 0, Removed: []string{"    void this.sendResetEmail(req.email);"}}),
+				diffOf("c.ts", Hunk{NewStart: 2, NewLines: 1, Added: []string{"    void this.sendResetEmail(email);"}}),
+			},
+			path: "c.ts", line: 2, want: false,
+		},
+		{
 			name: "short lines are never matched elsewhere",
 			diffs: []FileDiff{
 				diffOf("a.ts", Hunk{OldStart: 5, OldLines: 1, NewStart: 5, NewLines: 0, Removed: []string{"  return x"}}),

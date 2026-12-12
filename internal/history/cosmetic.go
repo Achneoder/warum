@@ -156,8 +156,11 @@ func Classify(diffs []FileDiff, path string, line int) Verdict {
 		return Verdict{}
 	}
 
-	// Somewhere else in the commit: moved, possibly adapted on the way.
-	best := Verdict{}
+	// Somewhere else in the commit: moved, possibly adapted on the way. A
+	// line that matches in more than one place is ambiguous: large
+	// refactorings remove "accountId: string," many times, and following
+	// an arbitrary copy would invent an origin. The walk stops there.
+	var moved, adapted []Verdict
 	bestSim := 0.0
 	for fi := range diffs {
 		fd := &diffs[fi]
@@ -170,22 +173,34 @@ func Classify(diffs []FileDiff, path string, line int) Verdict {
 				m := Normalize(r)
 				if m == n {
 					p, l := at(fd, h, i)
-					return Verdict{Cosmetic: true, Reason: "moved", OldPath: p, OldLine: l}
+					moved = append(moved, Verdict{Cosmetic: true, Reason: "moved", OldPath: p, OldLine: l})
+					continue
 				}
 				// A line edited in place is only cosmetic if its formatting
 				// alone changed; resemblance to a line elsewhere proves
 				// nothing about it.
-				if len(hunk.Removed) > 0 || len(n) < minAdapted || len(m) < minAdapted {
+				if len(moved) > 0 || len(hunk.Removed) > 0 || len(n) < minAdapted || len(m) < minAdapted {
 					continue
 				}
-				if sim := similarity(n, m); sim >= minAdaptedSimilarity && sim > bestSim {
-					p, l := at(fd, h, i)
-					best, bestSim = Verdict{Cosmetic: true, Reason: "moved and adapted", OldPath: p, OldLine: l}, sim
+				sim := similarity(n, m)
+				if sim < minAdaptedSimilarity || sim < bestSim {
+					continue
 				}
+				if sim > bestSim {
+					adapted, bestSim = adapted[:0], sim
+				}
+				p, l := at(fd, h, i)
+				adapted = append(adapted, Verdict{Cosmetic: true, Reason: "moved and adapted", OldPath: p, OldLine: l})
 			}
 		}
 	}
-	return best
+	switch {
+	case len(moved) == 1:
+		return moved[0]
+	case len(moved) == 0 && len(adapted) == 1:
+		return adapted[0]
+	}
+	return Verdict{}
 }
 
 func locate(diffs []FileDiff, path string, line int) (*FileDiff, *Hunk) {
