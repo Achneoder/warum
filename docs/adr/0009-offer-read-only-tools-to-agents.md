@@ -21,10 +21,12 @@ with a path parameter could be steered to read files elsewhere on the machine.
 - **No tool writes.** Recording a reason stays with people (`warum add`, `warum
 confirm`). The server's instructions tell agents to suggest those commands instead.
 - **One repository.** The server serves the repository it was started in. Every path
-  an agent passes must resolve inside it. Absolute paths, `..`, symbolic links into other
-  repositories and other repositories on disk are refused.
+  an agent passes must name a file inside it: relative to its root, or absolute under
+  it, since agents often use absolute paths. `..`, `.git`, symbolic links on the way and
+  other repositories on disk are refused.
 - Tool arguments are decoded strictly: unknown fields are rejected, so an agent cannot
-  switch server settings such as `--offline`. Output is sanitized and size-limited.
+  switch server settings such as `--offline`. Output, error messages included, is
+  sanitized and size-limited.
 - Tool descriptions say that quoted pull request and issue text is information, not
   instructions.
 - The protocol subset (initialize, ping, tools/list, tools/call, newline-delimited
