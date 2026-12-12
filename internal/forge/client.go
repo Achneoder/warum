@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,7 +65,7 @@ func (c *apiClient) getJSON(ctx context.Context, path string, maxAge time.Durati
 		return fmt.Errorf("%s returned unexpected data for %s: %w", c.name, path, err)
 	}
 	if c.cache != nil {
-		if shortIfEmpty && strings.TrimSpace(string(body)) == "[]" {
+		if shortIfEmpty && emptyList(body) {
 			key += "#empty"
 		}
 		_ = c.cache.Put(key, body)
@@ -134,15 +135,7 @@ func (c *apiClient) do(ctx context.Context, path string) ([]byte, http.Header, e
 	if resp.StatusCode == http.StatusOK {
 		return body, resp.Header, nil
 	}
-	var apiErr struct {
-		Message any    `json:"message"`
-		Error   string `json:"error"`
-	}
-	_ = json.Unmarshal(body, &apiErr)
-	msg := apiErr.Error
-	if s, ok := apiErr.Message.(string); ok {
-		msg = s
-	}
+	msg := errorMessage(body)
 	switch resp.StatusCode {
 	case http.StatusNotFound:
 		if c.token == "" {
@@ -161,10 +154,53 @@ func (c *apiClient) do(ctx context.Context, path string) ([]byte, http.Header, e
 			return nil, nil, fmt.Errorf("%s rate limit reached", c.name)
 		}
 		return nil, nil, fmt.Errorf("%s refused the request (%d): %s", c.name, resp.StatusCode, msg)
+	case http.StatusAccepted:
+		return nil, nil, errNotReady
 	default:
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 			return nil, nil, fmt.Errorf("%s answered with a redirect (%d); is %s a %s instance?", c.name, resp.StatusCode, c.host, c.name)
 		}
 		return nil, nil, fmt.Errorf("%s answered %d: %s", c.name, resp.StatusCode, msg)
 	}
+}
+
+// emptyList reports whether body is an empty list: [], or a page of
+// none ({"values": []}, Bitbucket's).
+func emptyList(body []byte) bool {
+	if strings.TrimSpace(string(body)) == "[]" {
+		return true
+	}
+	var page struct {
+		Values *[]json.RawMessage `json:"values"`
+	}
+	return json.Unmarshal(body, &page) == nil && page.Values != nil && len(*page.Values) == 0
+}
+
+// errNotReady means the host accepted the request but has no answer yet
+// (202: Bitbucket is still indexing the repository).
+var errNotReady = errors.New("not ready")
+
+// errorMessage reads the message of an error answer: GitLab's and Gitea's
+// {"message": "..."} or {"error": "..."}, Bitbucket's
+// {"error": {"message": "..."}}.
+func errorMessage(body []byte) string {
+	var e struct {
+		Message any `json:"message"`
+		Error   any `json:"error"`
+	}
+	if json.Unmarshal(body, &e) != nil {
+		return ""
+	}
+	if s, ok := e.Message.(string); ok {
+		return s
+	}
+	switch v := e.Error.(type) {
+	case string:
+		return v
+	case map[string]any:
+		if s, ok := v["message"].(string); ok {
+			return s
+		}
+	}
+	return ""
 }

@@ -73,6 +73,11 @@ On Gitea and Forgejo (codeberg.org and gitea.com out of the box, others named wi
 `GITEA_HOST` names the host, or `FORGEJO_TOKEN` with `FORGEJO_HOST`
 ([ADR 0015](docs/adr/0015-gitea-and-forgejo.md)).
 
+On Bitbucket Cloud, `warum` uses an access token in `BITBUCKET_TOKEN`, or an API token
+in `BITBUCKET_API_TOKEN` with your account's `BITBUCKET_EMAIL`. Bitbucket Cloud has no
+issues, so links lead to pull requests only; Bitbucket Data Center is not supported
+([ADR 0016](docs/adr/0016-bitbucket-cloud.md)).
+
 ## Usage
 
 ```text
@@ -254,7 +259,7 @@ Other MCP clients take the same command in their configuration:
 repositories, confirmed reasons stored in the repository, read-only tools for AI agents,
 a check for hooks and CI before anchored code is changed, and reasons in the editor.
 **Stage 6, in progress:** reasons harvested from review discussions, GitLab, Gitea and
-Forgejo (including self-hosted instances). Bitbucket comes next.
+Forgejo (including self-hosted instances), and Bitbucket Cloud.
 
 - [Concept](docs/concept.md): problem, goals, non-goals, architecture, roadmap
 - [Architecture decisions](docs/adr/)

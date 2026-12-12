@@ -36,7 +36,8 @@ var (
 
 // ParseRemote extracts host, owner and name from a git remote URL in URL form
 // (https://host/owner/name.git, ssh://git@host/owner/name) or scp form
-// (git@host:owner/name.git). Hosts other than github.com may nest the owner
+// (git@host:owner/name.git). Hosts other than github.com and bitbucket.org
+// may nest the owner
 // (host/group/sub/name). Anything else is rejected rather than guessed,
 // because the result is used to build API requests.
 func ParseRemote(raw string) (Repo, error) {
@@ -62,7 +63,7 @@ func ParseRemote(raw string) (Repo, error) {
 	parts := strings.Split(path, "/")
 	host = strings.ToLower(host)
 	maxParts := 1 + maxNamespaceDepth
-	if host == GitHubHost {
+	if host == GitHubHost || host == BitbucketHost {
 		maxParts = 2
 	}
 	if !hostChars.MatchString(host) || len(parts) < 2 || len(parts) > maxParts {
