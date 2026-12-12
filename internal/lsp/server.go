@@ -21,8 +21,8 @@ import (
 type Server struct {
 	Name, Version string
 	// Recheck is how long the server trusts its resolved anchors before it
-	// looks for changes on disk again while the user types. Saves, opens
-	// and hovers older than that always look.
+	// looks for changes on disk again while the user types or hovers.
+	// Opening and saving a file always look.
 	Recheck time.Duration
 
 	mu           sync.Mutex
@@ -32,6 +32,9 @@ type Server struct {
 	markdown     bool
 	repos        []*repo
 	docs         map[string]*document
+	// afterLoad, for tests, runs between reading a repository's records
+	// and resolving them.
+	afterLoad func()
 }
 
 // ErrExitWithoutShutdown is returned when the client ends the session
@@ -58,25 +61,50 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
-// Serve reads messages from in and answers on out until the client exits
-// or in ends.
+// Serve reads messages from in and answers on out until the client exits,
+// in ends, or ctx is cancelled, even while waiting for input.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	s.out = out
 	s.docs = map[string]*document{}
 	if s.Recheck == 0 {
 		s.Recheck = time.Second
 	}
-	r := bufio.NewReader(in)
+	bodies := make(chan []byte)
+	readErr := make(chan error, 1)
+	go func() {
+		defer close(bodies)
+		r := bufio.NewReader(in)
+		for {
+			body, err := readMessage(r)
+			if err != nil {
+				readErr <- err
+				return
+			}
+			select {
+			case bodies <- body:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		body, err := readMessage(r)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
+		var body []byte
+		select {
+		case <-ctx.Done():
+			return ctx.Err() // the reader may stay blocked on in; the process is ending
+		case b, ok := <-bodies:
+			if !ok {
+				select {
+				case err := <-readErr:
+					if errors.Is(err, io.EOF) {
+						return nil
+					}
+					return err
+				default:
+					return ctx.Err()
+				}
+			}
+			body = b
 		}
 		var msg message
 		if err := json.Unmarshal(body, &msg); err != nil {

@@ -44,10 +44,9 @@ func (d *document) diagnostic(p placed) diagnostic {
 	diag := diagnostic{Source: "warum", Code: id, Severity: severityWarning}
 	switch {
 	case p.at.State == knowledge.Lost:
-		line := min(p.at.Start, len(d.lines)) - 1
-		line = max(line, 0)
+		line := max(min(p.at.At, len(d.lines))-1, 0)
 		diag.Range = lspRange{Start: position{Line: line}, End: position{Line: line}}
-		diag.Message = fmt.Sprintf("This removes code with a recorded reason (%s): %s\nIf the reason no longer holds, delete %s in the same change; otherwise undo the removal.",
+		diag.Message = fmt.Sprintf("Code with a recorded reason (%s) was removed here: %s\nIf the reason no longer holds, delete %s in the same change; otherwise restore the code.",
 			id, summary, knowledge.File(id))
 		return diag
 	case p.match.Location.State == knowledge.Changed:

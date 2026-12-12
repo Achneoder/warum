@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -375,7 +377,7 @@ func TestDeletingAnchoredCodeInTheBufferIsWarnedAbout(t *testing.T) {
 	if got := severities(d); got != "2@4-4" {
 		t.Fatalf("diagnostics = %q, want a warning where the lines were", got)
 	}
-	if !strings.Contains(d[0].Message, "removes code with a recorded reason (k3xq7mfa)") {
+	if !strings.Contains(d[0].Message, "Code with a recorded reason (k3xq7mfa) was removed here") {
 		t.Errorf("warning = %q", d[0].Message)
 	}
 	if h := c.hover(b.uri, 4); h != "" {
@@ -678,5 +680,154 @@ func TestFileURIs(t *testing.T) {
 		if got := pathFromURI(uri); got != "" {
 			t.Errorf("pathFromURI(%q) = %q, want none", uri, got)
 		}
+	}
+}
+
+func TestASavedDeletionStaysWarnedAboutUntilTheRecordGoes(t *testing.T) {
+	b := newBilling(t, "Rounded per line item.")
+	c := start(t, &Server{Recheck: time.Hour})
+	c.initialize(b.repo.Dir)
+	c.open(b.uri, text(taxLines))
+
+	deleted := append(append([]string(nil), taxLines[:3]...), taxLines[5:]...)
+	c.change(b.uri, text(deleted))
+	b.repo.Write("tax.go", deleted...)
+	c.save(b.uri)
+	d := c.diags[b.uri]
+	if got := severities(d); got != "2@4-4" || !strings.Contains(d[0].Message, "was removed here") {
+		t.Fatalf("after saving the deletion: %q %+v, want the warning kept", got, d)
+	}
+
+	// Lines inserted above move the warning along.
+	c.change(b.uri, text(append([]string{"// new"}, deleted...)))
+	if got := severities(c.diags[b.uri]); got != "2@5-5" {
+		t.Errorf("after inserting above: %q, want the warning on line 5", got)
+	}
+
+	b.repo.Remove(knowledge.File(b.record.ID))
+	c.save(b.uri)
+	if got := severities(c.diags[b.uri]); got != "" {
+		t.Errorf("after deleting the record: %q, want none", got)
+	}
+}
+
+func TestOpeningAFileUpdatesTheOtherOpenFiles(t *testing.T) {
+	b := newBilling(t, "Rounded per line item.")
+	b.repo.Write("other.go", "package tax")
+	b.repo.Commit("other")
+	c := start(t, &Server{Recheck: time.Hour})
+	c.initialize(b.repo.Dir)
+	c.open(b.uri, text(taxLines))
+
+	b.repo.Remove(knowledge.File(b.record.ID))
+	c.open(uriFromPath(filepath.Join(b.repo.Dir, "other.go")), "package tax\n")
+	if got := severities(c.diags[b.uri]); got != "" {
+		t.Errorf("tax.go still shows %q after the record was deleted", got)
+	}
+}
+
+func TestARecordChangedWhileBeingReadIsReadAgain(t *testing.T) {
+	b := newBilling(t, "First version.")
+	s := &Server{Recheck: time.Nanosecond}
+	edits := 0
+	s.afterLoad = func() {
+		if edits == 0 {
+			edits++
+			rec := *b.record
+			rec.Body = "Second version."
+			if _, err := (&knowledge.Store{Root: b.repo.Dir}).Update(&rec); err != nil {
+				t.Error(err)
+			}
+			// Keep size and time from telling the versions apart.
+			p := filepath.Join(b.repo.Dir, knowledge.File(rec.ID))
+			if err := os.Chtimes(p, time.Now().Add(time.Minute), time.Now().Add(time.Minute)); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	c := start(t, s)
+	c.initialize(b.repo.Dir)
+	c.open(b.uri, text(taxLines))
+	if h := c.hover(b.uri, 4); !strings.Contains(h, "Second version") {
+		t.Errorf("hover = %q, want the version written while the records were read", h)
+	}
+}
+
+func TestTheInnermostRepositoryOwnsAFile(t *testing.T) {
+	parent := newBilling(t, "Reason of the parent")
+	child := gittest.New(t)
+	child.Write("tax.go", taxLines...)
+	commit := child.Commit("add tax")
+	rec := *parent.record
+	rec.ID = "childabc"
+	rec.Body = "Reason of the child"
+	rec.Anchors = []knowledge.Anchor{{Path: "tax.go", Start: 4, End: 5, Fingerprint: knowledge.Fingerprint(taxLines[3:5]), Commit: commit}}
+	if _, err := (&knowledge.Store{Root: child.Dir}).Save(&rec); err != nil {
+		t.Fatal(err)
+	}
+	// Move the child into the parent, as a submodule or nested checkout.
+	nested := filepath.Join(parent.repo.Dir, "vendor", "child")
+	if err := os.MkdirAll(filepath.Dir(nested), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(child.Dir, nested); err != nil {
+		t.Fatal(err)
+	}
+
+	c := start(t, &Server{})
+	c.initialize(parent.repo.Dir, nested) // the parent first
+	uri := uriFromPath(filepath.Join(nested, "tax.go"))
+	c.open(uri, text(taxLines))
+	if h := c.hover(uri, 4); !strings.Contains(h, "Reason of the child") {
+		t.Errorf("hover in the nested repository = %q, want its own reason", h)
+	}
+}
+
+func TestTypingStartsNoGitProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script in place of git")
+	}
+	b := newBilling(t, "Rounded per line item.")
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls")
+	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nexec %q \"$@\"\n", log, gitBin)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil { //nolint:gosec // a test helper
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	c := start(t, &Server{Recheck: time.Nanosecond})
+	c.initialize(b.repo.Dir)
+	c.open(b.uri, text(taxLines))
+	c.hover(b.uri, 4)
+	before, _ := os.ReadFile(log)
+	for i := 0; i < 20; i++ {
+		c.change(b.uri, text(taxLines)+strings.Repeat("\n", i%2))
+		c.hover(b.uri, 4)
+	}
+	after, _ := os.ReadFile(log)
+	if extra := strings.TrimPrefix(string(after), string(before)); extra != "" {
+		t.Errorf("typing and hovering ran git:\n%s", extra)
+	}
+}
+
+func TestServeEndsWhenTheContextIsCancelledWhileWaitingForInput(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	inR, inW := io.Pipe()
+	defer func() { _ = inW.Close() }()
+	done := make(chan error, 1)
+	go func() { done <- (&Server{}).Serve(ctx, inR, io.Discard) }()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Serve = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve kept waiting for input after the context was cancelled")
 	}
 }
