@@ -18,11 +18,14 @@ import (
 const File = ".warum/links"
 
 const (
-	maxLinks      = 20
+	// MaxLinks bounds the links in use, all sources together.
+	MaxLinks      = 20
 	maxPatternLen = 200
 	maxIDLen      = 64
 	maxItems      = 10
-	placeholder   = "{id}"
+	// maxScan bounds the matches of one link read from one text.
+	maxScan     = 1000
+	placeholder = "{id}"
 )
 
 // Link turns the references one pattern matches into URLs.
@@ -88,20 +91,28 @@ func Find(text string, links []Link) []Item {
 		pos  int
 		item Item
 	}
-	var hits []hit
-	seen := map[string]bool{}
+	byID := map[string]*hit{}
+	var hits []*hit
 	for _, l := range links {
-		for _, m := range l.pattern.FindAllStringSubmatchIndex(text, -1) {
-			id := text[m[0]:m[1]]
-			key := id
-			if len(m) > 2 && m[2] >= 0 {
-				key = text[m[2]:m[3]]
-			}
-			if seen[id] || len(id) > maxIDLen || !validID.MatchString(id) || !validID.MatchString(key) {
+		// Matches come in order of position, so a link's earliest
+		// references are its first; scanning stops once it has enough
+		// that no long text can make it collect without bound.
+		found := 0
+		for _, m := range l.pattern.FindAllStringSubmatchIndex(text, maxScan) {
+			id, key, ok := reference(text, m)
+			if !ok {
 				continue
 			}
-			seen[id] = true
-			hits = append(hits, hit{m[0], Item{ID: id, URL: strings.Replace(l.template, placeholder, key, 1)}})
+			if h, seen := byID[id]; seen {
+				h.pos = min(h.pos, m[0]) // an earlier link keeps its URL
+				continue
+			}
+			h := &hit{m[0], Item{ID: id, URL: strings.Replace(l.template, placeholder, key, 1)}}
+			byID[id] = h
+			hits = append(hits, h)
+			if found++; found == maxItems {
+				break
+			}
 		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].pos < hits[j].pos })
@@ -110,6 +121,20 @@ func Find(text string, links []Link) []Item {
 		items = append(items, h.item)
 	}
 	return items
+}
+
+// reference reads the reference of match m and the part of it that goes
+// into the URL: its group if the pattern has one, which must then have
+// matched. Both must be plain keys.
+func reference(text string, m []int) (id, key string, ok bool) {
+	id, key = text[m[0]:m[1]], text[m[0]:m[1]]
+	if len(m) > 2 {
+		if m[2] < 0 {
+			return "", "", false
+		}
+		key = text[m[2]:m[3]]
+	}
+	return id, key, len(id) <= maxIDLen && validID.MatchString(id) && validID.MatchString(key)
 }
 
 // ParseAll reads links from the lines of a file or configuration; blank
@@ -125,8 +150,8 @@ func ParseAll(lines []string) ([]Link, []error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if len(links) == maxLinks {
-			errs = append(errs, fmt.Errorf("line %d: more than %d links; the rest are ignored", i+1, maxLinks))
+		if len(links) == MaxLinks {
+			errs = append(errs, fmt.Errorf("line %d: more than %d links; the rest are ignored", i+1, MaxLinks))
 			break
 		}
 		l, err := Parse(line)

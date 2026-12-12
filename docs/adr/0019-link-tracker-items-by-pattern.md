@@ -33,7 +33,9 @@ number in the next, and the base URL differs per instance.
     (letters, digits, `_`, `.`, `-`, starting with a letter or digit, at most 64
     characters).
   - Expressions are RE2 (no catastrophic backtracking), at most 200 characters, may not
-    match empty text and have at most one group. At most 20 links and 10 references.
+    match empty text and have at most one group; a group that did not take part in a
+    match links nothing. At most 20 links from all sources together (the person's
+    first), and 10 references, read from at most 1000 matches per link.
   - `.warum/links` is read like a record: only as a regular file inside the
     repository, without following symbolic links, at most 64 KiB. Lines that are not
     links are named in a note and skipped.

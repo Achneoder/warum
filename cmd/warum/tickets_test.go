@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,5 +87,17 @@ func TestTheTrackerLinksFileIsNotARecord(t *testing.T) {
 	out, errOut, code := runCmd(t, "list")
 	if code != 0 || strings.Contains(out+errOut, "links") {
 		t.Errorf("list: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+func TestTrackerLinksFromAllSourcesTogetherAreBounded(t *testing.T) {
+	r := ticketRepo(t)
+	for i := range 20 {
+		r.Git("config", "--add", "warum.link", fmt.Sprintf(`Y%d-\d+ https://own.example/{id}`, i))
+	}
+	r.Write(".warum/links", `CU-([0-9a-z]+) https://app.clickup.com/t/{id}`) // the 21st link
+	out, _, _ := runCmd(t, "src/billing.ts:2", "--offline")
+	if !strings.Contains(out, "Using the first 20 tracker links") || strings.Contains(out, "clickup") {
+		t.Errorf("output:\n%s", out)
 	}
 }

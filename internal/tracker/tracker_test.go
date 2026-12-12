@@ -76,11 +76,11 @@ func TestParseAllNamesTheLinesItIgnores(t *testing.T) {
 	if len(links) != 1 || len(errs) != 1 || !strings.HasPrefix(errs[0].Error(), "line 4:") {
 		t.Errorf("links %d, errs %v", len(links), errs)
 	}
-	many := make([]string, maxLinks+3)
+	many := make([]string, MaxLinks+3)
 	for i := range many {
 		many[i] = fmt.Sprintf(`K%d-\d+ https://k.example/{id}`, i)
 	}
-	if links, errs := ParseAll(many); len(links) != maxLinks || len(errs) != 1 {
+	if links, errs := ParseAll(many); len(links) != MaxLinks || len(errs) != 1 {
 		t.Errorf("links %d, errs %v", len(links), errs)
 	}
 }
@@ -89,5 +89,31 @@ func TestAKeyThatIsNoPlainNameIsNotLinked(t *testing.T) {
 	links := mustLinks(t, `CU-([\w.]*) https://app.clickup.com/t/{id}`)
 	if got := Find("CU-.. CU- CU-.hidden", links); len(got) != 0 {
 		t.Errorf("Find = %v", got)
+	}
+}
+
+func TestAGroupThatDidNotMatchLinksNothing(t *testing.T) {
+	links := mustLinks(t, `CU-(?:legacy|([0-9a-z]+x)) https://app.clickup.com/t/{id}`)
+	got := Find("CU-legacy CU-12x", links)
+	if len(got) != 1 || got[0].URL != "https://app.clickup.com/t/12x" {
+		t.Errorf("Find = %v", got)
+	}
+}
+
+func TestAReferenceKeepsItsFirstPlaceAndItsFirstLink(t *testing.T) {
+	links := mustLinks(t, `(?m)^T-\d+ https://first.example/{id}`, `T-\d+ https://second.example/{id}`)
+	got := Find("See T-1 T-2\nT-1", links)
+	want := []Item{{ID: "T-1", URL: "https://first.example/T-1"}, {ID: "T-2", URL: "https://second.example/T-2"}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("Find = %v, want %v", got, want)
+	}
+}
+
+func TestALongTextOfMatchesIsReadOnlyAsFarAsNeeded(t *testing.T) {
+	links := mustLinks(t, `T-\d https://t.example/{id}`)
+	text := strings.Repeat("T-1 ", 1<<20) + "T-2"
+	allocs := testing.AllocsPerRun(1, func() { Find(text, links) })
+	if got := Find(text, links); len(got) != 1 || allocs > 5000 {
+		t.Errorf("Find = %v with %.0f allocations", got, allocs)
 	}
 }

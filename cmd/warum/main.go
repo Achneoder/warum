@@ -219,7 +219,13 @@ func trackerLinks(ctx context.Context, g *history.Git) ([]tracker.Link, []string
 	for _, e := range errs {
 		notes = append(notes, fmt.Sprintf("Ignored git config warum.link (value %v)", strings.TrimPrefix(e.Error(), "line ")))
 	}
-	return append(own, links...), notes
+	all := append(append([]tracker.Link(nil), own...), links...)
+	if len(all) > tracker.MaxLinks {
+		notes = append(notes, fmt.Sprintf("Using the first %d tracker links (git config warum.link first, then %s); %d more are ignored.",
+			tracker.MaxLinks, tracker.File, len(all)-tracker.MaxLinks))
+		all = all[:tracker.MaxLinks]
+	}
+	return all, notes
 }
 
 // recordsAt finds the confirmed reasons anchored to rel:line.
