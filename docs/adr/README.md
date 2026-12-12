@@ -1,14 +1,15 @@
 # Architecture decision records
 
-| #                                                           | Decision                                                  | Status   |
-| ----------------------------------------------------------- | --------------------------------------------------------- | -------- |
-| [0001](0001-record-architecture-decisions.md)               | Record architecture decisions                             | accepted |
-| [0002](0002-implement-in-go.md)                             | Implement in Go                                           | accepted |
-| [0003](0003-name-the-tool-warum.md)                         | Name the tool `warum`                                     | accepted |
-| [0004](0004-store-knowledge-as-files-in-the-repository.md)  | Store knowledge as files in the repository                | accepted |
-| [0005](0005-use-the-git-cli.md)                             | Use the git CLI instead of a Go git library               | accepted |
-| [0006](0006-walk-past-cosmetic-commits-by-explicit-hops.md) | Walk past cosmetic commits by explicit hops               | accepted |
-| [0007](0007-send-credentials-only-to-their-host.md)         | Send credentials only to the host they belong to          | accepted |
-| [0008](0008-record-format-and-anchoring.md)                 | Record format and anchoring                               | accepted |
-| [0009](0009-offer-read-only-tools-to-agents.md)             | Offer read-only tools to agents, scoped to one repository | accepted |
-| [0010](0010-guard-anchored-code-in-changes.md)              | Guard anchored code in changes                            | accepted |
+| #                                                           | Decision                                                     | Status   |
+| ----------------------------------------------------------- | ------------------------------------------------------------ | -------- |
+| [0001](0001-record-architecture-decisions.md)               | Record architecture decisions                                | accepted |
+| [0002](0002-implement-in-go.md)                             | Implement in Go                                              | accepted |
+| [0003](0003-name-the-tool-warum.md)                         | Name the tool `warum`                                        | accepted |
+| [0004](0004-store-knowledge-as-files-in-the-repository.md)  | Store knowledge as files in the repository                   | accepted |
+| [0005](0005-use-the-git-cli.md)                             | Use the git CLI instead of a Go git library                  | accepted |
+| [0006](0006-walk-past-cosmetic-commits-by-explicit-hops.md) | Walk past cosmetic commits by explicit hops                  | accepted |
+| [0007](0007-send-credentials-only-to-their-host.md)         | Send credentials only to the host they belong to             | accepted |
+| [0008](0008-record-format-and-anchoring.md)                 | Record format and anchoring                                  | accepted |
+| [0009](0009-offer-read-only-tools-to-agents.md)             | Offer read-only tools to agents, scoped to one repository    | accepted |
+| [0010](0010-guard-anchored-code-in-changes.md)              | Guard anchored code in changes                               | accepted |
+| [0011](0011-show-reasons-in-the-editor-over-lsp.md)         | Show reasons in the editor over the Language Server Protocol | accepted |

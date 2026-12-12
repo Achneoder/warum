@@ -100,13 +100,9 @@ func (g *Git) IsCleanTracked(ctx context.Context, path string) bool {
 // IsShallowBoundary reports whether sha is a commit whose parents were cut
 // off by a shallow clone, so the history before it is missing locally.
 func (g *Git) IsShallowBoundary(ctx context.Context, sha string) (bool, error) {
-	out, err := g.run(ctx, "rev-parse", "--git-path", "shallow")
+	p, err := g.GitPath(ctx, "shallow")
 	if err != nil {
 		return false, err
-	}
-	p := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(g.Root, p)
 	}
 	data, err := os.ReadFile(p) //nolint:gosec // path comes from git itself
 	if errors.Is(err, os.ErrNotExist) {
@@ -120,6 +116,21 @@ func (g *Git) IsShallowBoundary(ctx context.Context, sha string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// GitPath returns the absolute path of a file in the repository's git
+// directory, such as "index", wherever that directory is (worktrees,
+// submodules).
+func (g *Git) GitPath(ctx context.Context, name string) (string, error) {
+	out, err := g.run(ctx, "rev-parse", "--git-path", name)
+	if err != nil {
+		return "", err
+	}
+	p := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(g.Root, p)
+	}
+	return p, nil
 }
 
 // IsAncestor reports whether commit a is an ancestor of commit b, or b
