@@ -62,7 +62,7 @@ func TestFollowMapsAnAnchorIntoAnEditedBuffer(t *testing.T) {
 			name:   "deleting the anchored lines reports them lost where they were",
 			loc:    anchored,
 			edited: edit(func(l []string) []string { return append(l[:4], l[6:]...) }),
-			want:   Location{State: Lost, Path: "tax.go", Start: 5, End: 4},
+			want:   Location{State: Lost, AtPath: "tax.go", At: 5},
 		},
 		{
 			name:   "deleting one of the anchored lines is an edit of the rest",
@@ -128,8 +128,8 @@ func TestFollowDoesNotLetAnUntouchedCopyHideAnEdit(t *testing.T) {
 	edited := []string{"a", "b", "c", "guard()", "d"} // the first guard() deleted
 
 	got := Follow(saved, edited, Location{State: Current, Path: "f", Start: 2, End: 2}, fp)
-	if got.State != Lost || got.Start != 2 {
-		t.Errorf("deleting the anchored copy: got %+v, want lost at line 2", got)
+	if got.State != Lost || got.At != 2 {
+		t.Errorf("deleting the anchored copy: got %+v, want lost before line 2", got)
 	}
 	// The other copy is not anchored and shifts like any line.
 	got = Follow(saved, edited, Location{State: Current, Path: "f", Start: 5, End: 5}, fp)
@@ -147,5 +147,51 @@ func TestFollowKeepsAnAnchorCurrentWhenACopyIsPastedNextToIt(t *testing.T) {
 	got := Follow(saved, edited, Location{State: Current, Path: "f", Start: 2, End: 2}, fp)
 	if got.State != Current || edited[got.Start-1] != "keep()" || got.End != got.Start {
 		t.Errorf("got %+v, want current at a copy of the line", got)
+	}
+}
+
+func TestFollowDoesNotLetACopyHideADeletionWhenTheBufferHasOtherEdits(t *testing.T) {
+	saved := []string{"a", "guard()", "b", "c", "guard()", "d"}
+	edited := []string{"a", "b", "c", "guard()", "d2"} // first guard() deleted, d edited
+	got := Follow(saved, edited, Location{State: Current, Path: "f", Start: 2, End: 2}, Fingerprint([]string{"guard()"}))
+	if got.State != Lost || got.At != 2 {
+		t.Errorf("got %+v, want lost before line 2", got)
+	}
+}
+
+func TestFollowKeepsAnEditedAnchorToItsOwnLines(t *testing.T) {
+	saved := []string{"a", "x := 1", "y := 2", "b", "c", "d", "e"}
+	edited := []string{"a", "x := 10", "y := 2", "b", "c", "d", "e2"} // two separate edits
+	got := Follow(saved, edited, Location{State: Current, Path: "f", Start: 2, End: 3}, Fingerprint(saved[1:3]))
+	if got != (Location{State: Changed, Path: "f", Start: 2, End: 3}) {
+		t.Errorf("got %+v, want changed at 2-3 only", got)
+	}
+}
+
+func TestFollowTreatsRewrappingAsUnchanged(t *testing.T) {
+	saved := []string{"func f() {", "\tcall(a, b)", "}"}
+	edited := []string{"func f() {", "\tcall(", "\t\ta,", "\t\tb,", "\t)", "}"}
+	got := Follow(saved, edited, Location{State: Current, Path: "f", Start: 2, End: 2}, Fingerprint(saved[1:2]))
+	if got != (Location{State: Current, Path: "f", Start: 2, End: 5}) {
+		t.Errorf("got %+v, want current at 2-5", got)
+	}
+	// Rewrapped and then left alone: still current.
+	again := Follow(edited, edited, got, Fingerprint(saved[1:2]))
+	if again != got {
+		t.Errorf("untouched rewrapped lines: got %+v, want %+v", again, got)
+	}
+}
+
+func TestFollowMapsWhereDeletedLinesWere(t *testing.T) {
+	saved := []string{"a", "b", "c"}
+	lost := Location{State: Lost, AtPath: "f", At: 2}
+	if got := Follow(saved, []string{"new", "a", "b", "c"}, lost, ""); got.At != 3 {
+		t.Errorf("after an insertion above: at %d, want 3", got.At)
+	}
+	if got := Follow(saved, []string{"a", "c"}, lost, ""); got.At != 2 {
+		t.Errorf("after deleting the line there: at %d, want 2", got.At)
+	}
+	if got := Follow(saved, saved, Location{State: Lost, AtPath: "f", At: 4}, ""); got.At != 4 {
+		t.Errorf("at the end: at %d, want 4", got.At)
 	}
 }
