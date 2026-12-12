@@ -5,7 +5,8 @@
 #
 # The version must be vMAJOR.MINOR.PATCH, have a section in CHANGELOG.md and
 # match the VS Code extension's version. Archives are reproducible: the same
-# commit and Go version give the same bytes.
+# tagged commit and Go version give the same bytes (Go writes the version
+# from the tag into the binary, so a rebuild needs the tag in the clone).
 set -euo pipefail
 
 version=${1:?usage: scripts/release.sh vX.Y.Z outdir}

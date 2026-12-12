@@ -119,6 +119,24 @@ Flags for the first form:
 API responses are cached in your user cache directory (`warum/v1`). Deleting it is
 always safe.
 
+### Tickets in other trackers
+
+If your team tracks work in Jira, ClickUp, Linear or another tracker outside the code
+host, tell `warum` how to recognise and link its keys in `.warum/links`, committed with
+the code:
+
+```text
+# Jira
+\b(?:PAY|SHOP)-\d+\b   https://acme.atlassian.net/browse/{id}
+# ClickUp: the link takes the part after CU-
+CU-([0-9a-z]+)        https://app.clickup.com/t/{id}
+```
+
+The keys found in the origin commit and its pull request are then listed as **Tickets**
+with their links. Nothing is fetched, so no tracker token is needed. To try a pattern
+without committing it: `git config --add warum.link '<pattern> <url>'`
+([ADR 0019](docs/adr/0019-link-tracker-items-by-pattern.md)).
+
 ### Recording reasons
 
 Once you know why code is the way it is, keep the answer with the code:
