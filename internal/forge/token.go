@@ -2,8 +2,10 @@ package forge
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -29,4 +31,58 @@ func DiscoverGitHubToken(ctx context.Context) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// gitLabTokenVars are where glab and GitLab's tools read a token from.
+// They name no host; GITLAB_HOST does (gitlab.com if unset).
+var gitLabTokenVars = []string{"GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"}
+
+// DiscoverGitLabToken finds a token for the GitLab instance at host: from
+// GITLAB_TOKEN (or GITLAB_ACCESS_TOKEN, OAUTH_TOKEN) only if GITLAB_HOST
+// names that host, else from the token glab stored for it. "" if none.
+func DiscoverGitLabToken(ctx context.Context, host string) string {
+	if envHost(os.Getenv("GITLAB_HOST")) == host {
+		for _, name := range gitLabTokenVars {
+			if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+				return v
+			}
+		}
+	}
+	glab, err := exec.LookPath("glab")
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, glab, "config", "get", "token", "--host", host) //nolint:gosec // host is a validated DNS name; glab found on PATH
+	// glab prefers these to what it stored, for any host: without them it
+	// answers with the token stored for this one.
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if name != "GITLAB_HOST" && !slices.Contains(gitLabTokenVars, name) {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// envHost reads GITLAB_HOST, which may be a host or a URL, as a host;
+// gitlab.com if unset, "" if unreadable.
+func envHost(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return GitLabHost
+	}
+	if !strings.Contains(v, "://") {
+		v = "https://" + v
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }

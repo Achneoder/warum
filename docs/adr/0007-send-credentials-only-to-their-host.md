@@ -27,3 +27,5 @@ the host were taken from the remote URL as-is, a repository with
 
 - Cloning and inspecting an untrusted repository cannot leak credentials through `warum`.
 - Self-hosted instances are unsupported until host-specific credentials are implemented.
+  (Since ADR 0014, self-hosted GitLab instances the user names are supported, with
+  tokens stored for them.)

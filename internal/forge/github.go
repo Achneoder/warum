@@ -89,6 +89,19 @@ func NewGitHub(cfg GitHubConfig) (*GitHub, error) {
 // Repo returns the repository this provider is scoped to.
 func (c *GitHub) Repo() Repo { return c.repo }
 
+// Refs implements Provider.
+func (c *GitHub) Refs(text string) []Ref { return FindRefs(text, c.repo) }
+
+// PullNumberFromCommit implements Provider.
+func (c *GitHub) PullNumberFromCommit(subject, _ string) (int, bool) {
+	return PullNumberFromSubject(subject)
+}
+
+// CommitURL implements Provider.
+func (c *GitHub) CommitURL(sha string) string {
+	return fmt.Sprintf("https://github.com/%s/%s/commit/%s", c.repo.Owner, c.repo.Name, sha)
+}
+
 type ghUser struct {
 	Login string `json:"login"`
 	Type  string `json:"type"`
@@ -109,7 +122,7 @@ func (p ghPull) convert() PullRequest {
 	if p.MergedAt != nil {
 		state = "merged"
 	}
-	return PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL,
+	return PullRequest{Number: p.Number, Ref: fmt.Sprintf("#%d", p.Number), Title: p.Title, Body: p.Body, URL: p.HTMLURL,
 		State: state, Author: p.User.Login, MergedAt: p.MergedAt}
 }
 
@@ -210,7 +223,7 @@ func (c *GitHub) Issue(ctx context.Context, number int) (*Issue, error) {
 	if err := c.getJSON(ctx, c.repoPath(fmt.Sprintf("/issues/%d", number)), ttlContent, false, &raw); err != nil {
 		return nil, err
 	}
-	return &Issue{Number: raw.Number, Title: raw.Title, Body: raw.Body, URL: raw.HTMLURL,
+	return &Issue{Number: raw.Number, Ref: fmt.Sprintf("#%d", raw.Number), Title: raw.Title, Body: raw.Body, URL: raw.HTMLURL,
 		State: raw.State, IsPullRequest: raw.PullRequest != nil}, nil
 }
 

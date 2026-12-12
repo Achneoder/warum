@@ -340,8 +340,7 @@ func sourcesOf(st *story.Story, sess *session) []string {
 
 func commitSource(sess *session, sha string) string {
 	if sess.provider != nil {
-		r := sess.provider.Repo()
-		return fmt.Sprintf("https://github.com/%s/%s/commit/%s", r.Owner, r.Name, sha)
+		return sess.provider.CommitURL(sha)
 	}
 	return "commit " + sha
 }

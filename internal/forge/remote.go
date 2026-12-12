@@ -7,12 +7,17 @@ import (
 	"strings"
 )
 
-// Repo identifies a repository on a code host.
+// Repo identifies a repository on a code host. On GitLab, Owner is the
+// whole namespace, which may hold subgroups ("group/sub").
 type Repo struct {
 	Host  string
 	Owner string
 	Name  string
 }
+
+// maxNamespaceDepth bounds the subgroups of a GitLab namespace (GitLab
+// allows 20 levels).
+const maxNamespaceDepth = 20
 
 func (r Repo) String() string { return r.Owner + "/" + r.Name }
 
@@ -22,11 +27,17 @@ func (r Repo) Same(owner, name string) bool {
 	return strings.EqualFold(r.Owner, owner) && strings.EqualFold(r.Name, name)
 }
 
-var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+var (
+	segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	// hostChars are the characters of a host name; anything else (an scp
+	// remote takes any text before the colon) is not one.
+	hostChars = regexp.MustCompile(`^[a-z0-9.-]+$`)
+)
 
 // ParseRemote extracts host, owner and name from a git remote URL in URL form
 // (https://host/owner/name.git, ssh://git@host/owner/name) or scp form
-// (git@host:owner/name.git). Anything else is rejected rather than guessed,
+// (git@host:owner/name.git). Hosts other than github.com may nest the owner
+// (host/group/sub/name). Anything else is rejected rather than guessed,
 // because the result is used to build API requests.
 func ParseRemote(raw string) (Repo, error) {
 	s := strings.TrimSpace(raw)
@@ -49,7 +60,12 @@ func ParseRemote(raw string) (Repo, error) {
 	}
 	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
 	parts := strings.Split(path, "/")
-	if host == "" || len(parts) != 2 {
+	host = strings.ToLower(host)
+	maxParts := 1 + maxNamespaceDepth
+	if host == GitHubHost {
+		maxParts = 2
+	}
+	if !hostChars.MatchString(host) || len(parts) < 2 || len(parts) > maxParts {
 		return Repo{}, fmt.Errorf("unrecognised remote URL %q", raw)
 	}
 	for _, p := range parts {
@@ -57,5 +73,6 @@ func ParseRemote(raw string) (Repo, error) {
 			return Repo{}, fmt.Errorf("unrecognised remote URL %q", raw)
 		}
 	}
-	return Repo{Host: strings.ToLower(host), Owner: parts[0], Name: parts[1]}, nil
+	last := len(parts) - 1
+	return Repo{Host: host, Owner: strings.Join(parts[:last], "/"), Name: parts[last]}, nil
 }

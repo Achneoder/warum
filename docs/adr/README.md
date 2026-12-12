@@ -15,3 +15,4 @@
 | [0011](0011-show-reasons-in-the-editor-over-lsp.md)         | Show reasons in the editor over the Language Server Protocol | accepted |
 | [0012](0012-harvest-reasons-from-review-discussions.md)     | Harvest reasons from review discussions                      | accepted |
 | [0013](0013-no-built-in-llm-condensing.md)                  | No built-in LLM condensing                                   | accepted |
+| [0014](0014-gitlab-and-self-hosted-instances.md)            | GitLab, and self-hosted instances the user names             | accepted |

@@ -56,6 +56,18 @@ Requires git 2.24 or newer. For pull requests and issues on GitHub, `warum` uses
 `GH_TOKEN`, `GITHUB_TOKEN` or your GitHub CLI login (`gh auth login`), in that order.
 Public repositories work without a token at a low rate limit.
 
+On GitLab, `warum` reads merge requests, their discussions and issues. For gitlab.com it
+uses `GITLAB_TOKEN` or your `glab` login. A self-hosted instance has to be named once,
+so that no token goes to a host merely because a remote points there:
+
+```sh
+git config --global --add warum.gitlab git.example.com
+glab auth login --hostname git.example.com
+```
+
+`warum` then uses the token `glab` stored for that host, or `GITLAB_TOKEN` if
+`GITLAB_HOST` names it ([ADR 0014](docs/adr/0014-gitlab-and-self-hosted-instances.md)).
+
 ## Usage
 
 ```text
@@ -119,6 +131,8 @@ The second command records the discussion as the reason for those lines, quoting
 your own words with `-m`), if the lines are still there unchanged. `--all` also lists
 answered discussions that asked nothing, were started by a bot, or are about lines the
 pull request changed later.
+
+On GitLab, give the merge request as `!412`.
 
 ### Guarding changes
 
@@ -234,7 +248,8 @@ Other MCP clients take the same command in their configuration:
 **Stages 1–5 of the [roadmap](docs/concept.md#7-roadmap):** archaeology on GitHub
 repositories, confirmed reasons stored in the repository, read-only tools for AI agents,
 a check for hooks and CI before anchored code is changed, and reasons in the editor.
-Symbol anchors and more code hosts come next.
+**Stage 6, in progress:** reasons harvested from review discussions, and GitLab
+(including self-hosted instances). Gitea/Forgejo and Bitbucket come next.
 
 - [Concept](docs/concept.md): problem, goals, non-goals, architecture, roadmap
 - [Architecture decisions](docs/adr/)

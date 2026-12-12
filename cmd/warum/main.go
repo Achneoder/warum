@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -221,24 +223,47 @@ func newProvider(ctx context.Context, g *history.Git, noCache bool) (forge.Provi
 	if err != nil {
 		return nil, []string{"Could not recognise the 'origin' remote; showing git history only."}
 	}
-	if repo.Host != forge.GitHubHost {
-		return nil, []string{fmt.Sprintf("Code host %s is not supported yet; showing git history only.", repo.Host)}
-	}
-	cfg := forge.GitHubConfig{
-		Repo:      repo,
-		Token:     forge.DiscoverGitHubToken(ctx),
-		UserAgent: "warum/" + buildVersion(),
-	}
+	var c forge.Cache
 	if !noCache {
-		if c, err := cache.Default(); err == nil {
-			cfg.Cache = c
+		if dc, err := cache.Default(); err == nil {
+			c = dc
 		}
 	}
-	p, err := forge.NewGitHub(cfg)
+	ua := "warum/" + buildVersion()
+	var p forge.Provider
+	switch {
+	case repo.Host == forge.GitHubHost:
+		p, err = forge.NewGitHub(forge.GitHubConfig{Repo: repo, Token: forge.DiscoverGitHubToken(ctx), Cache: c, UserAgent: ua})
+	case repo.Host == forge.GitLabHost || slices.Contains(gitLabHosts(ctx), repo.Host):
+		p, err = forge.NewGitLab(forge.GitLabConfig{Repo: repo, Token: forge.DiscoverGitLabToken(ctx, repo.Host), Cache: c, UserAgent: ua})
+	case !forge.ValidHost(repo.Host):
+		// Not a plain host name: name no command to copy with it.
+		return nil, []string{"Code host not supported; showing git history only."}
+	default:
+		return nil, []string{fmt.Sprintf("Code host %s is not supported yet; showing git history only. If it is a GitLab instance: git config --global --add warum.gitlab %s", repo.Host, repo.Host)}
+	}
 	if err != nil {
 		return nil, []string{"Cannot query the code host: " + err.Error()}
 	}
 	return p, nil
+}
+
+// gitLabHosts lists the self-hosted GitLab instances the user named in
+// their global git configuration (warum.gitlab). Only the user's own
+// configuration counts: a repository's configuration travels with it and
+// must not be able to send tokens anywhere (ADR 0007, ADR 0014).
+func gitLabHosts(ctx context.Context) []string {
+	out, err := exec.CommandContext(ctx, "git", "config", "--global", "--get-all", "warum.gitlab").Output()
+	if err != nil {
+		return nil
+	}
+	var hosts []string
+	for _, h := range strings.Fields(string(out)) {
+		if h = strings.ToLower(h); forge.ValidHost(h) {
+			hosts = append(hosts, h)
+		}
+	}
+	return hosts
 }
 
 // locate finds the repository containing path and returns path relative to

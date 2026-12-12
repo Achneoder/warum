@@ -39,6 +39,8 @@ func TestParseRemote(t *testing.T) {
 		"https://github.com/a/b?x=1#frag/../../evil",
 		"git@github.com:a/b c.git",
 		"file:///srv/repo.git",
+		"git@evil.example;echo hacked:acme/shop.git",
+		"git@evil.example$(id):acme/shop.git",
 	}
 	for _, raw := range bad {
 		if got, err := ParseRemote(raw); err == nil {
@@ -74,7 +76,7 @@ func TestFindRefsOnlyReturnsReferencesIntoTheSameRepository(t *testing.T) {
 		"Resolves: #12",
 	}, "\n")
 	got := FindRefs(text, repo)
-	want := []Ref{{398, true}, {12, true}, {55, false}, {77, false}}
+	want := []Ref{{398, true, 0}, {12, true, 0}, {55, false, 0}, {77, false, 0}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("FindRefs = %v\nwant       %v", got, want)
 	}

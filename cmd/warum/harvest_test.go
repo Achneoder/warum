@@ -336,3 +336,26 @@ func TestHarvestQuotesLongCommentsWithinARecordsSize(t *testing.T) {
 		t.Errorf("long comment not cut cleanly")
 	}
 }
+
+func (f *fakeHost) Refs(text string) []forge.Ref { return forge.FindRefs(text, f.Repo()) }
+func (f *fakeHost) PullNumberFromCommit(subject, _ string) (int, bool) {
+	return forge.PullNumberFromSubject(subject)
+}
+func (f *fakeHost) CommitURL(sha string) string { return "https://github.com/acme/shop/commit/" + sha }
+
+func TestHarvestTakesGitLabMergeRequests(t *testing.T) {
+	r, host := reviewedRepo(t)
+	host.pr.Ref = "!412"
+	// The GitLab provider makes its hunk from the file in the commit.
+	host.comments[0].DiffHunk = "@@ -0,0 +1,2 @@\n+export function total(items) {\n+  return items.reduce((s, i) => s + round(i, 'line'), 0);"
+	out, errOut, code := runCmd(t, "harvest", "!412")
+	if code != 0 || !strings.Contains(out, `Review discussions of !412 "Round per line item"`) || !strings.Contains(out, "[1] src/billing.ts:2") {
+		t.Fatalf("exit %d: %s\n%s", code, errOut, out)
+	}
+	if _, errOut, code := runCmd(t, "harvest", "!412", "1"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if body := records(t, r)[0].Body; !strings.Contains(body, "Quoted from the review of !412.") {
+		t.Errorf("body:\n%s", body)
+	}
+}

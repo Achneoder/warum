@@ -141,7 +141,7 @@ func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commi
 		}
 	}
 	if pr == nil {
-		if n, ok := forge.PullNumberFromSubject(c.Subject); ok {
+		if n, ok := p.PullNumberFromCommit(c.Subject, c.Message()); ok {
 			if got, err := p.PullRequest(ctx, n); err == nil {
 				pr = got
 			} else if !errors.Is(err, forge.ErrNotFound) {
@@ -172,28 +172,52 @@ func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commi
 
 func (s *Story) addIssues(ctx context.Context, p forge.Provider, text string) {
 	// FindRefs only returns references into the provider's own repository.
-	refs := forge.FindRefs(text, p.Repo())
+	refs := p.Refs(text)
 	sort.SliceStable(refs, func(i, j int) bool { return refs[i].Closing && !refs[j].Closing })
 	lookups := 0
 	for _, ref := range refs {
 		if len(s.Issues) == maxIssues || lookups == maxIssueLookups {
 			break
 		}
-		if s.PullRequest != nil && ref.Number == s.PullRequest.Number {
+		if s.PullRequest != nil && ref.Kind != forge.IssueRef && ref.Number == s.PullRequest.Number {
 			continue
 		}
 		lookups++
-		is, err := p.Issue(ctx, ref.Number)
+		is, err := lookUp(ctx, p, ref)
 		if errors.Is(err, forge.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			// Rate limits and outages affect every further lookup too.
-			s.Notes = append(s.Notes, fmt.Sprintf("Could not fetch #%d: %v", ref.Number, err))
+			s.Notes = append(s.Notes, fmt.Sprintf("Could not fetch %s: %v", refName(ref), err))
 			return
 		}
 		s.Issues = append(s.Issues, LinkedIssue{Issue: *is, Closes: ref.Closing})
 	}
+}
+
+// lookUp fetches what a reference points to; a pull request is shown as an
+// issue that is one.
+func lookUp(ctx context.Context, p forge.Provider, ref forge.Ref) (*forge.Issue, error) {
+	if ref.Kind != forge.PullRef {
+		return p.Issue(ctx, ref.Number)
+	}
+	pr, err := p.PullRequest(ctx, ref.Number)
+	if err != nil {
+		return nil, err
+	}
+	state := pr.State
+	if state == "merged" {
+		state = "closed"
+	}
+	return &forge.Issue{Number: pr.Number, Ref: pr.Ref, Title: pr.Title, Body: pr.Body, URL: pr.URL, State: state, IsPullRequest: true}, nil
+}
+
+func refName(ref forge.Ref) string {
+	if ref.Kind == forge.PullRef {
+		return fmt.Sprintf("!%d", ref.Number)
+	}
+	return fmt.Sprintf("#%d", ref.Number)
 }
 
 // pickPullRequest prefers the pull request that actually merged the commit.

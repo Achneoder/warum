@@ -129,7 +129,7 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	for _, n := range take {
 		c, ok := byN[n]
 		if !ok {
-			_, _ = fmt.Fprintf(stderr, "warum harvest: #%d has no answered discussion %d on lines of the new code\n", pr, n)
+			_, _ = fmt.Fprintf(stderr, "warum harvest: %s has no answered discussion %d on lines of the new code\n", refOf(p), n)
 			return 1
 		}
 		c = harvest.Locate(ctx, c, src)
@@ -147,7 +147,7 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	for _, t := range todo {
 		body := text
 		if strings.TrimSpace(body) == "" {
-			body = quoteThread(t.c.Thread, pr)
+			body = quoteThread(t.c.Thread, refOf(p))
 		}
 		sources := []string{t.c.Root().URL}
 		if p.URL != "" {
@@ -182,9 +182,20 @@ func reviewedAnchor(ctx context.Context, store *knowledge.Store, c harvest.Candi
 	return a, nil
 }
 
-// parsePullNumber accepts 412 and #412.
+// refOf is how the host writes a pull request's number.
+func refOf(p *forge.PullRequest) string {
+	if p.Ref != "" {
+		return render.Sanitize(p.Ref)
+	}
+	return fmt.Sprintf("#%d", p.Number)
+}
+
+// parsePullNumber accepts 412, #412 and GitLab's !412.
 func parsePullNumber(s string) (int, error) {
-	n, err := strconv.Atoi(strings.TrimPrefix(s, "#"))
+	if s != "" && (s[0] == '#' || s[0] == '!') {
+		s = s[1:]
+	}
+	n, err := strconv.Atoi(s)
 	if err != nil || n < 1 {
 		return 0, fmt.Errorf("%q is not a pull request number", s)
 	}
@@ -205,10 +216,10 @@ func listCandidates(w io.Writer, p *forge.PullRequest, cands []harvest.Candidate
 		if all {
 			what = "answered discussions"
 		}
-		_, _ = fmt.Fprintf(w, "#%d %q has no %s.\n", p.Number, title, what)
+		_, _ = fmt.Fprintf(w, "%s %q has no %s.\n", refOf(p), title, what)
 		return
 	}
-	_, _ = fmt.Fprintf(w, "Review discussions of #%d %q:\n", p.Number, title)
+	_, _ = fmt.Fprintf(w, "Review discussions of %s %q:\n", refOf(p), title)
 	takeable := 0
 	for _, c := range cands {
 		where := "(not found in the working tree)"
@@ -260,7 +271,7 @@ func excerptLine(body string, width int) string {
 
 // quoteThread quotes a discussion as a record body: its first comments
 // and, if the limit would cut it off, the answer that made it a candidate.
-func quoteThread(t harvest.Thread, pr int) string {
+func quoteThread(t harvest.Thread, ref string) string {
 	keep := make([]int, 0, maxHarvestComments)
 	for i := range t.Comments {
 		if i < maxHarvestComments {
@@ -294,7 +305,7 @@ func quoteThread(t harvest.Thread, pr int) string {
 	if prev < len(t.Comments)-1 {
 		b.WriteString(">\n> …\n")
 	}
-	fmt.Fprintf(&b, "\nQuoted from the review of #%d.", pr)
+	fmt.Fprintf(&b, "\nQuoted from the review of %s.", ref)
 	return b.String()
 }
 
