@@ -32,17 +32,20 @@ GitHub's in several ways that matter here:
   be its own provider.
 - Tokens: `BITBUCKET_EMAIL` with `BITBUCKET_API_TOKEN`, else `BITBUCKET_TOKEN`. Both are
   for bitbucket.org only, the only Bitbucket host warum talks to (ADR 0007).
-- Pull requests for a commit come from `/commit/{sha}/pullrequests`, each then fetched
-  and checked against the repository's web address. `202` means "not known yet" and is
+- Pull requests for a commit come from `/commit/{sha}/pullrequests`, paged, each then
+  fetched and checked against the repository's web address. `202` means "not known yet" and is
   not an error; an empty answer is cached briefly, as on the other hosts. On "not found"
   the repository is asked, uncached, to tell an unknown commit from lost access.
 - Discussions follow `parent` to the first comment of the thread. If that was deleted,
   the earliest surviving comment starts the discussion. Drafts (`pending`), deleted
   comments and comments not on lines are left out.
-- For the first comment of each discussion on new lines, its commit and whether it is
-  outdated are asked for. The short commit name is made full through the API (cached
-  long, as commits do not change); if the answer does not extend it, no commit is
-  passed on. An outdated comment keeps only its original place, as on GitHub. Replies
+- For the first comment of each discussion on new lines, its file, lines, diff, commit
+  and whether it is outdated are asked for in one request
+  (`fields=inline.*,inline.src_rev`: naming `inline.context_lines` alone drops it), so
+  that lines and commit agree even if a push moved the comment since the list was read.
+  The short commit name is made full through the API, once per name and pull request,
+  and cached long, as commits do not change; if the answer does not extend it, no
+  commit is passed on. An outdated comment keeps only its original place, as on GitHub. Replies
   share their discussion's place.
 - The diff window is cut down to end with the commented line, which is what `harvest`
   reads as the reviewed lines.
@@ -52,7 +55,9 @@ GitHub's in several ways that matter here:
 - Merge commits of every strategy are written "Merged in branch (pull request #12)";
   that subject names the pull request. "Title (#12)" does not, as `#12` is an issue on
   Bitbucket.
-- Mentions of people who wrote in the pull request are shown with their names.
+- Mentions of people who wrote in the pull request are shown with their names. Names
+  need not be unique, so whether a reply comes from someone other than the asker is
+  decided by account id (`ReviewComment.AuthorID`).
 - Error messages of the form `{"error": {"message": …}}` are read in the shared client.
 
 ## Consequences

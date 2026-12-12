@@ -169,40 +169,46 @@ func (c *Bitbucket) PullRequestsForCommit(ctx context.Context, sha string) ([]Pu
 	if !isHex(sha) {
 		return nil, fmt.Errorf("invalid commit %q", sha)
 	}
-	var raw struct {
-		Values []struct {
-			ID    int     `json:"id"`
-			Links bbLinks `json:"links"`
-		} `json:"values"`
-	}
-	err := c.getJSON(ctx, c.path+"/commit/"+sha+"/pullrequests?pagelen=50", ttlPullsFound, true, &raw)
-	switch {
-	case errors.Is(err, errNotReady):
-		return nil, nil
-	case errors.Is(err, ErrNotFound):
-		// Bitbucket does not know the commit, or the repository is out of
-		// reach: the repository itself tells which. Uncached: access may
-		// have been taken away since.
-		if _, err := c.get(ctx, c.path); err != nil {
+	var prs []PullRequest
+	for page := 1; page <= maxPages && len(prs) < maxPullsPerCommit; page++ {
+		var raw struct {
+			Values []struct {
+				ID    int     `json:"id"`
+				Links bbLinks `json:"links"`
+			} `json:"values"`
+			Next string `json:"next"`
+		}
+		err := c.getJSON(ctx, fmt.Sprintf("%s/commit/%s/pullrequests?pagelen=50&page=%d", c.path, sha, page), ttlPullsFound, true, &raw)
+		switch {
+		case errors.Is(err, errNotReady):
+			return nil, nil
+		case errors.Is(err, ErrNotFound) && page == 1:
+			// Bitbucket does not know the commit, or the repository is out
+			// of reach: the repository itself tells which. Uncached: access
+			// may have been taken away since.
+			if _, err := c.get(ctx, c.path); err != nil {
+				return nil, err
+			}
+			return nil, nil
+		case err != nil:
 			return nil, err
 		}
-		return nil, nil
-	case err != nil:
-		return nil, err
-	}
-	var prs []PullRequest
-	for _, v := range raw.Values {
-		if len(prs) == maxPullsPerCommit {
+		for _, v := range raw.Values {
+			if len(prs) == maxPullsPerCommit {
+				break
+			}
+			if !c.ours(v.Links.HTML.Href, v.ID) {
+				continue
+			}
+			pr, err := c.PullRequest(ctx, v.ID)
+			if err != nil {
+				return nil, err
+			}
+			prs = append(prs, *pr)
+		}
+		if raw.Next == "" || len(raw.Values) == 0 {
 			break
 		}
-		if !c.ours(v.Links.HTML.Href, v.ID) {
-			continue
-		}
-		pr, err := c.PullRequest(ctx, v.ID)
-		if err != nil {
-			return nil, err
-		}
-		prs = append(prs, *pr)
 	}
 	return prs, nil
 }
@@ -259,7 +265,7 @@ func (c *Bitbucket) ReviewComments(ctx context.Context, number int) ([]ReviewCom
 			Values []bbComment `json:"values"`
 			Next   string      `json:"next"`
 		}
-		path := fmt.Sprintf("%s/pullrequests/%d/comments?pagelen=100&page=%d&fields=%%2Bvalues.inline.context_lines", c.path, number, page)
+		path := fmt.Sprintf("%s/pullrequests/%d/comments?pagelen=100&page=%d", c.path, number, page)
 		if err := c.getJSON(ctx, path, ttlContent, false, &raw); err != nil {
 			return nil, err
 		}
@@ -298,22 +304,25 @@ func (c *Bitbucket) ReviewComments(ctx context.Context, number int) ([]ReviewCom
 		}
 	}
 	roots := map[int64]ReviewComment{} // by thread
+	commits := map[string]string{}     // short commit names made full
 	var out []ReviewComment
 	for _, cm := range all {
 		if cm.Deleted || cm.Pending || cm.Inline == nil || cm.Inline.Path == "" {
 			continue
 		}
 		rc := ReviewComment{ID: cm.ID, Path: cm.Inline.Path, Body: mentionNames(cm.Content.Raw, names), Author: cm.User.name(),
-			AuthorIsBot: cm.User.Type == "app_user", URL: cm.Links.HTML.Href, CreatedAt: cm.CreatedOn, Side: "RIGHT"}
+			AuthorID: cm.User.AccountID, AuthorIsBot: cm.User.Type == "app_user", URL: cm.Links.HTML.Href, CreatedAt: cm.CreatedOn, Side: "RIGHT"}
 		thread := top(cm.ID)
 		if root, ok := roots[thread]; ok {
-			rc.InReplyTo = root.ID
+			rc.InReplyTo, rc.Path = root.ID, root.Path
 			rc.Side, rc.Line, rc.StartLine, rc.CommitID = root.Side, root.Line, root.StartLine, root.CommitID
 			rc.OriginalLine, rc.OriginalStartLine, rc.OriginalCommitID = root.OriginalLine, root.OriginalStartLine, root.OriginalCommitID
 			out = append(out, rc)
 			continue
 		}
-		if err := c.place(ctx, number, cm, &rc); err != nil {
+		if cm.Inline.To == nil {
+			rc.Side = "LEFT" // on removed lines: no lines to place
+		} else if err := c.place(ctx, number, cm.ID, commits, &rc); err != nil {
 			return nil, err
 		}
 		roots[thread] = rc
@@ -335,35 +344,47 @@ func mentionNames(body string, names map[string]string) string {
 	})
 }
 
-// place sets where the first comment of a discussion is: its lines, the
-// commit they refer to and the diff that shows them. A comment on removed
-// lines has no new-side lines.
-func (c *Bitbucket) place(ctx context.Context, number int, cm bbComment, rc *ReviewComment) error {
-	in := cm.Inline
+// place sets where the first comment of a discussion is: its file, lines,
+// the commit they refer to and the diff that shows them, all from one
+// answer, so they agree. A comment on removed lines has no new-side lines.
+// commits remembers the short commit names already made full.
+func (c *Bitbucket) place(ctx context.Context, number int, id int64, commits map[string]string, rc *ReviewComment) error {
+	var pos struct {
+		Inline *bbInline `json:"inline"`
+	}
+	// The commit a comment's lines refer to (src_rev) is the pull
+	// request's latest if they are unchanged since (Bitbucket moves them
+	// along), else the one it was written on. Neither it nor whether the
+	// comment is outdated comes in the list of comments. Only "inline.*"
+	// brings the diff (naming inline.context_lines drops it), and src_rev
+	// must be named besides.
+	path := fmt.Sprintf("%s/pullrequests/%d/comments/%d?fields=inline.*,inline.src_rev", c.path, number, id)
+	if err := c.getJSON(ctx, path, ttlContent, false, &pos); err != nil {
+		return err
+	}
+	in := pos.Inline
+	if in == nil || in.Path == "" {
+		return nil
+	}
+	rc.Path = in.Path
 	if in.To == nil || *in.To < 1 {
 		rc.Side = "LEFT"
 		return nil
 	}
-	var pos struct {
-		Inline bbInline `json:"inline"`
-	}
-	// The commit a comment's lines refer to: the pull request's latest if
-	// they are unchanged since (Bitbucket moves them along), else the one
-	// it was written on.
-	path := fmt.Sprintf("%s/pullrequests/%d/comments/%d?fields=inline.outdated,inline.src_rev", c.path, number, cm.ID)
-	if err := c.getJSON(ctx, path, ttlContent, false, &pos); err != nil {
-		return err
-	}
-	commit, err := c.fullCommit(ctx, pos.Inline.SourceRev)
-	if err != nil {
-		return err
+	commit, ok := commits[in.SourceRev]
+	if !ok {
+		var err error
+		if commit, err = c.fullCommit(ctx, in.SourceRev); err != nil {
+			return err
+		}
+		commits[in.SourceRev] = commit
 	}
 	line, start := *in.To, 0
 	if in.StartTo != nil && *in.StartTo >= 1 && *in.StartTo < line {
 		start = *in.StartTo
 	}
 	rc.OriginalLine, rc.OriginalStartLine, rc.OriginalCommitID = line, start, commit
-	if !pos.Inline.Outdated {
+	if !in.Outdated {
 		rc.Line, rc.StartLine, rc.CommitID = line, start, commit
 	}
 	rc.DiffHunk = hunkUpTo(in.Context, line)

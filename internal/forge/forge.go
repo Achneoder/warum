@@ -46,13 +46,25 @@ type ReviewComment struct {
 	CommitID          string `json:"-"`
 	OriginalCommitID  string `json:"-"`
 	// Side is "LEFT" for a comment on removed lines, "RIGHT" otherwise.
-	Side        string    `json:"-"`
-	DiffHunk    string    `json:"-"`
-	Body        string    `json:"body"`
-	Author      string    `json:"author,omitempty"`
+	Side     string `json:"-"`
+	DiffHunk string `json:"-"`
+	Body     string `json:"body"`
+	Author   string `json:"author,omitempty"`
+	// AuthorID tells people apart where Author, a display name, need not
+	// be unique (Bitbucket); empty where Author is a unique login.
+	AuthorID    string    `json:"-"`
 	AuthorIsBot bool      `json:"-"`
 	URL         string    `json:"url"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+// Identity is who wrote the comment: AuthorID where the host has one,
+// else Author.
+func (c ReviewComment) Identity() string {
+	if c.AuthorID != "" {
+		return c.AuthorID
+	}
+	return c.Author
 }
 
 // Issue is an issue, or a pull request referenced like one.

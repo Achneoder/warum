@@ -81,7 +81,7 @@ var question = regexp.MustCompile(`(?i)\?|\b(why|warum|wieso|weshalb|reason)\b`)
 func Answer(t Thread) int {
 	root := t.Root()
 	for i, c := range t.Comments[1:] {
-		if c.Author != root.Author && !c.AuthorIsBot {
+		if c.Identity() != root.Identity() && !c.AuthorIsBot {
 			return i + 1
 		}
 	}

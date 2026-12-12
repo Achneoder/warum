@@ -212,6 +212,9 @@ func TestBitbucketHasNoIssuesToAskFor(t *testing.T) {
 	}
 }
 
+// bbContext is the diff Bitbucket shows around a comment's line.
+const bbContext = "--- a/src/total.ts\n+++ b/src/total.ts\n@@ -8,6 +8,7 @@\n a\n b\n-old\n+new 10\n+new 11\n c 12\n d 13\n e 14\n"
+
 // bbComments is a pull request's comments as Bitbucket lists them, over
 // two pages. 10 starts a discussion on new line 12 that 11 answers, and 12
 // answers 11; 20 was deleted, so 21, answering it, starts its discussion;
@@ -222,8 +225,7 @@ func bbComments(page string) string {
 		return fmt.Sprintf(`{"nickname":%q,"account_id":%q,"type":%q}`, name, id, typ)
 	}
 	inline := func(to, startTo string) string {
-		return fmt.Sprintf(`{"path":"src/total.ts","from":null,"to":%s,"start_to":%s,
-			"context_lines":"--- a/src/total.ts\n+++ b/src/total.ts\n@@ -8,6 +8,7 @@\n a\n b\n-old\n+new 10\n+new 11\n c 12\n d 13\n e 14\n"}`, to, startTo)
+		return fmt.Sprintf(`{"path":"src/total.ts","from":null,"to":%s,"start_to":%s}`, to, startTo)
 	}
 	comment := func(id, parent int, at, body, who, in string, extra string) string {
 		p := "null"
@@ -256,19 +258,25 @@ func bbComments(page string) string {
 
 func TestBitbucketReadsReviewCommentsAsDiscussions(t *testing.T) {
 	var placed []string
+	commitLookups := 0
 	b, _ := newTestBitbucket(t, BitbucketConfig{}, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == bbAPI+"/pullrequests/7/comments":
-			if !strings.Contains(r.URL.Query().Get("fields"), "context_lines") {
-				t.Error("the diff of each comment is not asked for")
-			}
 			_, _ = w.Write([]byte(bbComments(r.URL.Query().Get("page"))))
 		case strings.HasPrefix(r.URL.Path, bbAPI+"/pullrequests/7/comments/"):
 			id := strings.TrimPrefix(r.URL.Path, bbAPI+"/pullrequests/7/comments/")
 			placed = append(placed, id)
-			outdated := id == "40"
-			_, _ = fmt.Fprintf(w, `{"inline":{"outdated":%v,"src_rev":%q}}`, outdated, shortSHA)
+			if f := r.URL.Query().Get("fields"); f != "inline.*,inline.src_rev" {
+				t.Errorf("fields = %q: the place, diff and commit do not all come in one answer", f)
+			}
+			to, start := map[string]string{"10": "12", "21": "13", "40": "14"}[id], map[string]string{"10": "11"}[id]
+			if start == "" {
+				start = "null"
+			}
+			_, _ = fmt.Fprintf(w, `{"inline":{"path":"src/total.ts","to":%s,"start_to":%s,"context_lines":%q,"outdated":%v,"src_rev":%q}}`,
+				to, start, bbContext, id == "40", shortSHA)
 		case r.URL.Path == bbAPI+"/commit/"+shortSHA:
+			commitLookups++
 			_, _ = fmt.Fprintf(w, `{"hash":%q}`, sha)
 		default:
 			t.Errorf("unexpected request %s", r.URL)
@@ -288,6 +296,9 @@ func TestBitbucketReadsReviewCommentsAsDiscussions(t *testing.T) {
 	}
 	if got := strings.Join(placed, " "); got != "10 21 40" {
 		t.Errorf("asked where comments %s are, want only the first of each discussion on new lines", got)
+	}
+	if commitLookups != 1 {
+		t.Errorf("made one commit name full %d times, without a cache", commitLookups)
 	}
 	root, reply, nested, orphan, left, old := cs[0], cs[1], cs[3], cs[2], cs[4], cs[5]
 	if root.Line != 12 || root.StartLine != 11 || root.CommitID != sha || root.OriginalLine != 12 || root.OriginalCommitID != sha || root.Side != "RIGHT" {
@@ -318,9 +329,9 @@ func TestBitbucketLeavesOutCommitsItCannotNameInFull(t *testing.T) {
 		switch r.URL.Path {
 		case bbAPI + "/pullrequests/7/comments":
 			_, _ = w.Write([]byte(`{"values":[{"id":1,"created_on":"2026-01-01T00:00:00Z","content":{"raw":"q?"},"user":{},
-				"inline":{"path":"a.go","to":3,"context_lines":"@@ -1,3 +1,3 @@\n a\n b\n c\n"}}]}`))
+				"inline":{"path":"a.go","to":3}}]}`))
 		case bbAPI + "/pullrequests/7/comments/1":
-			_, _ = fmt.Fprintf(w, `{"inline":{"src_rev":%q}}`, shortSHA)
+			_, _ = fmt.Fprintf(w, `{"inline":{"path":"a.go","to":3,"context_lines":"@@ -1,3 +1,3 @@\n a\n b\n c\n","src_rev":%q}}`, shortSHA)
 		case bbAPI + "/commit/" + shortSHA:
 			_, _ = w.Write([]byte(`{"hash":"ffffffffffffffffffffffffffffffffffffffff"}`)) // not the commit asked for
 		}
@@ -395,5 +406,62 @@ func TestBitbucketTokenFromTheEnvironment(t *testing.T) {
 	t.Setenv("BITBUCKET_API_TOKEN", "")
 	if e, tok := DiscoverBitbucketToken(); e != "" || tok != "access" {
 		t.Errorf("an email alone: %q %q", e, tok)
+	}
+}
+
+func TestBitbucketPlacesADiscussionFromOneConsistentAnswer(t *testing.T) {
+	// The list was read before a push moved the comment from line 3 to 5;
+	// the comment's own answer, read after, says 5 in the new commit.
+	b, _ := newTestBitbucket(t, BitbucketConfig{}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case bbAPI + "/pullrequests/7/comments":
+			_, _ = w.Write([]byte(`{"values":[{"id":1,"created_on":"2026-01-01T00:00:00Z","content":{"raw":"q?"},"user":{},
+				"inline":{"path":"old.go","to":3}}]}`))
+		case bbAPI + "/pullrequests/7/comments/1":
+			_, _ = fmt.Fprintf(w, `{"inline":{"path":"new.go","to":5,"context_lines":"@@ -1,5 +1,5 @@\n a\n b\n c\n d\n e\n","src_rev":%q}}`, shortSHA)
+		case bbAPI + "/commit/" + shortSHA:
+			_, _ = fmt.Fprintf(w, `{"hash":%q}`, sha)
+		}
+	})
+	cs, err := b.ReviewComments(context.Background(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cs[0]; c.Path != "new.go" || c.Line != 5 || c.CommitID != sha || !strings.HasSuffix(c.DiffHunk, " e\n") {
+		t.Errorf("placed at %s:%d in %s with %q: lines and commit must come from the same answer", c.Path, c.Line, c.CommitID, c.DiffHunk)
+	}
+}
+
+func TestBitbucketPagesThroughACommitsPullRequests(t *testing.T) {
+	b, _ := newTestBitbucket(t, BitbucketConfig{}, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == bbAPI+"/commit/"+sha+"/pullrequests" && r.URL.Query().Get("page") == "1":
+			_, _ = w.Write([]byte(`{"next":"more","values":[{"id":8,"links":{"html":{"href":"https://bitbucket.org/evil/fork/pull-requests/8"}}}]}`))
+		case r.URL.Path == bbAPI+"/commit/"+sha+"/pullrequests" && r.URL.Query().Get("page") == "2":
+			_, _ = fmt.Fprintf(w, `{"values":[{"id":7,"links":{"html":{"href":"%s/pull-requests/7"}}}]}`, bbPage)
+		case r.URL.Path == bbAPI+"/pullrequests/7":
+			_, _ = w.Write([]byte(bbPullJSON("MERGED")))
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	prs, err := b.PullRequestsForCommit(context.Background(), sha)
+	if err != nil || len(prs) != 1 || prs[0].Number != 7 {
+		t.Errorf("prs = %+v, %v: the pull request on the second page is missed", prs, err)
+	}
+}
+
+func TestBitbucketKeepsTheAccountOfEachComment(t *testing.T) {
+	b, _ := newTestBitbucket(t, BitbucketConfig{}, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"values":[{"id":1,"created_on":"2026-01-01T00:00:00Z","content":{"raw":"why?"},
+			"user":{"nickname":"alex","account_id":"acc-1"},"inline":{"path":"a.go","to":null,"from":2}}]}`))
+	})
+	cs, err := b.ReviewComments(context.Background(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs[0].Author != "alex" || cs[0].AuthorID != "acc-1" {
+		t.Errorf("author %q, account %q", cs[0].Author, cs[0].AuthorID)
 	}
 }
