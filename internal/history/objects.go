@@ -82,8 +82,7 @@ func (g *Git) DiffToIndex(ctx context.Context, commit string) ([]FileDiff, error
 	if !IsSHA(commit) {
 		return nil, fmt.Errorf("invalid commit %q", commit)
 	}
-	out, err := g.run(ctx, "diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv",
-		"--src-prefix=a/", "--dst-prefix=b/", "-M", "-U0", commit, "--")
+	out, err := g.run(ctx, append(diffOptions, "--cached", commit, "--")...)
 	if err != nil {
 		return nil, err
 	}

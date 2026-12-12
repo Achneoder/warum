@@ -103,3 +103,18 @@ func TestDiffToIndexAndMergeBase(t *testing.T) {
 		t.Error("symbolic revision accepted")
 	}
 }
+
+func TestDiffToIndexIgnoresInterHunkContext(t *testing.T) {
+	r := gittest.New(t)
+	ctx := context.Background()
+	g, _ := Open(ctx, r.Dir)
+	r.Write("x.txt", "a", "b", "c", "d")
+	base := r.Commit("a")
+	r.Write("x.txt", "A", "b", "c", "D")
+	r.Git("add", "x.txt")
+	r.Git("config", "diff.interHunkContext", "5")
+	diffs, err := g.DiffToIndex(ctx, base)
+	if err != nil || len(diffs) != 1 || len(diffs[0].Hunks) != 2 || diffs[0].Hunks[1].OldStart != 4 {
+		t.Errorf("diffs = %+v, %v", diffs, err)
+	}
+}
