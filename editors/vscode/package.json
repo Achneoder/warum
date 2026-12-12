@@ -2,7 +2,7 @@
   "name": "warum",
   "displayName": "warum",
   "description": "Shows why code looks the way it does: the reasons recorded in the repository, on hover and next to the code.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "achneoder",
   "license": "MIT",
   "repository": {

@@ -54,7 +54,7 @@ Download the archive for your platform from the
 repository's release workflow from a tagged commit:
 
 ```sh
-gh attestation verify warum_0.1.0_linux_amd64.tar.gz --repo Achneoder/warum
+gh attestation verify warum_0.2.0_linux_amd64.tar.gz --repo Achneoder/warum
 ```
 
 `SHA256SUMS` in the release lists the checksum of every file
@@ -246,7 +246,7 @@ without a recorded reason stay quiet.
 
 **VS Code:** install `warum-<version>.vsix` from the
 [release](https://github.com/Achneoder/warum/releases/latest) with
-`code --install-extension warum-0.1.0.vsix`, or build it from
+`code --install-extension warum-0.2.0.vsix`, or build it from
 [`editors/vscode`](editors/vscode). It starts `warum lsp` and does not run in untrusted
 workspaces.
 
@@ -291,10 +291,10 @@ Other MCP clients take the same command in their configuration:
 
 ## Status
 
-**[v0.1.0](CHANGELOG.md)**, the first release: archaeology, confirmed reasons stored in
-the repository, read-only tools for AI agents, a check for hooks and CI, reasons in the
-editor, and reasons harvested from review discussions, on GitHub, GitLab, Gitea,
-Forgejo and Bitbucket Cloud. Until 1.0, the record format and the JSON output may still
+**[v0.2.0](CHANGELOG.md)**: archaeology, confirmed reasons stored in the repository,
+read-only tools for AI agents, a check for hooks and CI, reasons in the editor, reasons
+harvested from review discussions, and links to tickets in trackers outside the code
+host, on GitHub, GitLab, Gitea, Forgejo and Bitbucket Cloud. Until 1.0, the record format and the JSON output may still
 change; the [changelog](CHANGELOG.md) says when.
 
 - [Concept](docs/concept.md): problem, goals, non-goals, architecture, roadmap
