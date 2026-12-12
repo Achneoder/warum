@@ -30,13 +30,15 @@ still holds is the one looking at the code now.
   text comes from the comment's diff hunk, their position and commit from the comment,
   and history follows them from there, before any look at the old position, so an
   equal line that moved into that place cannot stand in for an edited one. Only a
-  clone without that commit (squash merges) looks for them by content.
+  clone without that commit (squash merges) looks for them by content; any other
+  failure to follow history leaves them not found.
 - `warum harvest <pull request> <number>...` records each given discussion as a
   confirmed reason for those lines, but only if they are there unchanged; edited or
   missing lines are refused with a pointer to `warum add`. The reason is read first;
   then the lines are read once, through the repository's store (no links, nothing
   outside it), and the anchor is made from that read only if it still shows the
-  reviewed lines. The record quotes the thread (at most six comments of twenty lines,
+  reviewed lines (or the same tokens wrapped differently). The record quotes the thread
+  (at most six comments of twenty lines and 4 KiB each,
   always including the answer that made it a candidate, cleaned of control characters)
   unless `-m` gives the person's own words, and links the thread and the pull request
   as sources.

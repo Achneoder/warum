@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"strings"
 
 	"github.com/Achneoder/warum/internal/history"
@@ -98,14 +99,20 @@ func Resolve(ctx context.Context, a Anchor, src Source) Location {
 // Trace is Resolve for an anchor whose commit is the evidence: when the
 // commit is known here, history decides where the lines are, and a line
 // equal to the anchored one that moved into its place cannot stand in for
-// it. Only without the commit does it fall back to Resolve's content
-// search. Resolve checks the old place first because a record's anchor is
-// usually still there and reading the file is cheaper than a diff.
+// it. Only if this clone lacks the commit does it fall back to Resolve's
+// content search; any other failure to diff leaves the lines Lost.
+// Resolve checks the old place first because a record's anchor is usually
+// still there and reading the file is cheaper than a diff.
 func Trace(ctx context.Context, a Anchor, src Source) Location {
 	if a.Commit != "" {
-		if diffs, err := src.Changes(ctx, a.Commit); err == nil {
+		diffs, err := src.Changes(ctx, a.Commit)
+		if err == nil {
 			return through(diffs, Location{State: Current, Path: a.Path, Start: a.Start, End: a.End}, a.Fingerprint, src.Lines)
 		}
+		if !errors.Is(err, history.ErrUnknownCommit) {
+			return Location{State: Lost}
+		}
+		a.Commit = ""
 	}
 	return Resolve(ctx, a, src)
 }

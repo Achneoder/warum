@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Achneoder/warum/internal/forge"
+	"github.com/Achneoder/warum/internal/history"
 	"github.com/Achneoder/warum/internal/knowledge"
 )
 
@@ -36,6 +37,8 @@ type Candidate struct {
 	// Reviewed is where the discussed lines were in the review, with their
 	// fingerprint then. Empty if the comment does not say.
 	Reviewed knowledge.Anchor
+	// ReviewedLines are the discussed lines as the review showed them.
+	ReviewedLines []string
 	// Location is where the discussed lines are in the working tree. Lost
 	// if they cannot be found.
 	Location knowledge.Location
@@ -143,6 +146,7 @@ func Locate(ctx context.Context, c Candidate, src knowledge.Source) Candidate {
 	if lines == nil {
 		return c
 	}
+	c.ReviewedLines = lines
 	c.Reviewed = knowledge.Anchor{Path: root.Path, Start: start, End: end, Fingerprint: knowledge.Fingerprint(lines), Commit: commit}
 	c.Location = knowledge.Trace(ctx, c.Reviewed, src)
 	return c
@@ -162,4 +166,27 @@ func reviewedLines(hunk string, n int) []string {
 		return nil
 	}
 	return newSide[len(newSide)-n:]
+}
+
+// Memo returns src with the changes since each commit computed once: the
+// threads of a pull request mostly share a few commits, and each diff
+// reads the whole repository.
+func Memo(src knowledge.Source) knowledge.Source {
+	return &memo{Source: src, diffs: map[string][]history.FileDiff{}}
+}
+
+type memo struct {
+	knowledge.Source
+	diffs map[string][]history.FileDiff
+}
+
+func (m *memo) Changes(ctx context.Context, commit string) ([]history.FileDiff, error) {
+	if d, ok := m.diffs[commit]; ok {
+		return d, nil
+	}
+	d, err := m.Source.Changes(ctx, commit)
+	if err == nil {
+		m.diffs[commit] = d
+	}
+	return d, err
 }

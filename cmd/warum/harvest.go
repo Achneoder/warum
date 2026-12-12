@@ -8,6 +8,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Achneoder/warum/internal/forge"
 	"github.com/Achneoder/warum/internal/harvest"
@@ -21,6 +22,9 @@ const (
 	maxHarvestComments = 6
 	// maxHarvestLines bounds the lines quoted from one comment.
 	maxHarvestLines = 20
+	// maxHarvestBytes bounds the text quoted from one comment, so that a
+	// quote stays far below a record's size limit.
+	maxHarvestBytes = 4 << 10
 	// excerptWidth bounds one comment in the listing.
 	excerptWidth = 160
 )
@@ -87,13 +91,14 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	store := &knowledge.Store{Root: g.Root, Git: g}
+	src := harvest.Memo(store)
 	answered := harvest.Answered(harvest.Threads(comments))
 
 	if len(take) == 0 {
 		var cands []harvest.Candidate
 		for _, c := range answered {
 			if *all || c.Wanted() {
-				cands = append(cands, harvest.Locate(ctx, c, store))
+				cands = append(cands, harvest.Locate(ctx, c, src))
 			}
 		}
 		listCandidates(stdout, p, cands, *all)
@@ -127,7 +132,7 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			_, _ = fmt.Fprintf(stderr, "warum harvest: #%d has no answered discussion %d on lines of the new code\n", pr, n)
 			return 1
 		}
-		c = harvest.Locate(ctx, c, store)
+		c = harvest.Locate(ctx, c, src)
 		if c.Location.State != knowledge.Current {
 			_, _ = fmt.Fprintf(stderr, "warum harvest: the lines of discussion %d %s; record a reason with 'warum add' instead\n", n, stateText(c.Location.State))
 			return 1
@@ -168,7 +173,10 @@ func reviewedAnchor(ctx context.Context, store *knowledge.Store, c harvest.Candi
 	if err != nil {
 		return knowledge.Anchor{}, err
 	}
-	if a.Fingerprint != c.Reviewed.Fingerprint {
+	// The lines read as in the review, or are the same tokens wrapped
+	// differently (a formatter), as Trace accepts.
+	if a.Fingerprint != c.Reviewed.Fingerprint &&
+		history.Normalize(strings.Join(lines[loc.Start-1:loc.End], "")) != history.Normalize(strings.Join(c.ReviewedLines, "")) {
 		return knowledge.Anchor{}, fmt.Errorf("%s:%s no longer reads as in the review; record a reason with 'warum add' instead", loc.Path, lineSpan(loc.Start, loc.End))
 	}
 	return a, nil
@@ -273,7 +281,7 @@ func quoteThread(t harvest.Thread, pr int) string {
 		}
 		prev = i
 		c := t.Comments[i]
-		lines := strings.Split(strings.TrimSpace(render.SanitizeText(c.Body)), "\n")
+		lines := strings.Split(clipBytes(strings.TrimSpace(render.SanitizeText(c.Body)), maxHarvestBytes), "\n")
 		if len(lines) > maxHarvestLines {
 			lines = append(lines[:maxHarvestLines], "…")
 		}
@@ -288,6 +296,19 @@ func quoteThread(t harvest.Thread, pr int) string {
 	}
 	fmt.Fprintf(&b, "\nQuoted from the review of #%d.", pr)
 	return b.String()
+}
+
+// clipBytes shortens s to at most n bytes, on a character boundary, marking
+// the cut with "…".
+func clipBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n - len("…")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 // openHere opens the repository of the working directory.

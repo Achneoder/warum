@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Achneoder/warum/internal/forge"
 	"github.com/Achneoder/warum/internal/gittest"
@@ -297,5 +298,41 @@ func TestHarvestQuotesTheAnswerEvenAfterManyComments(t *testing.T) {
 	}
 	if n := strings.Count(body, ": "); n > maxHarvestComments {
 		t.Errorf("quotes %d comments, want at most %d:\n%s", n, maxHarvestComments, body)
+	}
+}
+
+func TestHarvestRecordsLinesAFormatterRewrapped(t *testing.T) {
+	r, _ := reviewedRepo(t)
+	r.Write("src/billing.ts",
+		"export function total(items) {",
+		"  return items.reduce(",
+		"    (s, i) => s + round(i, 'line'),",
+		"    0);",
+		"}")
+	r.Commit("style: format")
+	out, errOut, code := runCmd(t, "harvest", "412", "1")
+	if code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	if a := records(t, r)[0].Anchors[0]; a.Start != 2 || a.End != 4 {
+		t.Errorf("anchor = %+v, want the rewrapped lines 2-4", a)
+	}
+}
+
+func TestHarvestQuotesLongCommentsWithinARecordsSize(t *testing.T) {
+	r, host := reviewedRepo(t)
+	for i := 0; i < maxHarvestComments; i++ {
+		host.comments = append(host.comments, forge.ReviewComment{ID: int64(30 + i), InReplyTo: 7,
+			Body: strings.Repeat("ä", 32<<10), Author: "dev", CreatedAt: time.Unix(int64(10+i), 0)})
+	}
+	if _, errOut, code := runCmd(t, "harvest", "412", "1"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	body := records(t, r)[0].Body
+	if len(body) > maxHarvestComments*(maxHarvestBytes+64)+200 {
+		t.Errorf("quote is %d bytes", len(body))
+	}
+	if !utf8.ValidString(body) || !strings.Contains(body, "ä…") {
+		t.Errorf("long comment not cut cleanly")
 	}
 }

@@ -200,3 +200,29 @@ func TestAnEqualLineMovingIntoTheReviewedPlaceDoesNotStandInForIt(t *testing.T) 
 		t.Errorf("candidates = %+v, want the reviewed line not found unchanged", got)
 	}
 }
+
+// countingSource counts diffs.
+type countingSource struct {
+	knowledge.Source
+	diffs int
+}
+
+func (c *countingSource) Changes(ctx context.Context, commit string) ([]history.FileDiff, error) {
+	c.diffs++
+	return c.Source.Changes(ctx, commit)
+}
+
+func TestThreadsOfOneCommitDiffTheRepositoryOnce(t *testing.T) {
+	_, s, head := repo(t)
+	counter := &countingSource{Source: s}
+	src := Memo(counter)
+	q := askedAndAnswered(head)
+	second := []forge.ReviewComment{q[0], q[1]}
+	second[0].ID, second[1].ID, second[1].InReplyTo = 20, 21, 20
+	if got := Candidates(context.Background(), Threads(append(q, second...)), src, false); len(got) != 2 {
+		t.Fatalf("candidates = %+v", got)
+	}
+	if counter.diffs != 1 {
+		t.Errorf("diffed %d times, want once", counter.diffs)
+	}
+}
