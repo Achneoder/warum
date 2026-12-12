@@ -177,3 +177,26 @@ func TestReviewedLines(t *testing.T) {
 		t.Errorf("more lines than shown: %q", got)
 	}
 }
+
+func TestAnEqualLineMovingIntoTheReviewedPlaceDoesNotStandInForIt(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("src/count.ts", "a();", "b();", "  x++;", "c();", "  x++;")
+	head := r.Commit("count")
+	// The reviewed x++ (line 3) is rewritten; the other one moves to line 3.
+	r.Write("src/count.ts", "  y--;", "c();", "  x++;")
+	r.Commit("rewrite")
+	g, err := history.Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &knowledge.Store{Root: r.Dir, Git: g}
+	cs := []forge.ReviewComment{
+		{ID: 1, Path: "src/count.ts", Line: 3, CommitID: head, Side: "RIGHT",
+			DiffHunk: "@@ -0,0 +1,3 @@\n+a();\n+b();\n+  x++;", Body: "Why increment here?", Author: "rev", CreatedAt: at(1)},
+		{ID: 2, InReplyTo: 1, Body: "It counts the retry.", Author: "dev", CreatedAt: at(2)},
+	}
+	got := Candidates(context.Background(), Threads(cs), s, false)
+	if len(got) != 1 || got[0].Location.State == knowledge.Current {
+		t.Errorf("candidates = %+v, want the reviewed line not found unchanged", got)
+	}
+}

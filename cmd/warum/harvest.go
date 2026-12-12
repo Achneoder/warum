@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -88,56 +87,91 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	store := &knowledge.Store{Root: g.Root, Git: g}
-	threads := harvest.Threads(comments)
+	answered := harvest.Answered(harvest.Threads(comments))
 
 	if len(take) == 0 {
-		cands := harvest.Candidates(ctx, threads, store, *all)
-		listCandidates(stdout, p, cands, *all)
-		if !*all {
-			if more := len(harvest.Candidates(ctx, threads, store, true)) - len(cands); more > 0 {
-				_, _ = fmt.Fprintf(stdout, "\n%d more answered discussion(s) started by a bot, asking nothing, or about lines changed later: warum harvest %d --all\n", more, pr)
+		var cands []harvest.Candidate
+		for _, c := range answered {
+			if *all || c.Wanted() {
+				cands = append(cands, harvest.Locate(ctx, c, store))
 			}
+		}
+		listCandidates(stdout, p, cands, *all)
+		if more := len(answered) - len(cands); more > 0 {
+			_, _ = fmt.Fprintf(stdout, "\n%d more answered discussion(s) started by a bot, asking nothing, or about lines changed later: warum harvest %d --all\n", more, pr)
 		}
 		return 0
 	}
-	// Recording: every given discussion, as found with --all, must be on
-	// lines that are here unchanged.
-	byN := map[int]harvest.Candidate{}
-	for _, c := range harvest.Candidates(ctx, threads, store, true) {
-		byN[c.N] = c
-	}
-	for _, n := range take {
-		c, ok := byN[n]
-		switch {
-		case !ok:
-			_, _ = fmt.Fprintf(stderr, "warum harvest: #%d has no answered discussion %d on lines of the new code\n", pr, n)
-			return 1
-		case c.Location.State != knowledge.Current:
-			_, _ = fmt.Fprintf(stderr, "warum harvest: the lines of discussion %d %s; record a reason with 'warum add' instead\n", n, stateText(c.Location.State))
-			return 1
-		}
-	}
+	// Recording. The reason comes first: reading it may wait on a person,
+	// and the lines are checked after that, against the snapshot the
+	// anchor is made from.
 	text, err := readReason(*reason, stdinReader)
 	if err != nil {
 		printErr(stderr, "warum harvest:", err)
 		return 2
 	}
+	byN := map[int]harvest.Candidate{}
+	for _, c := range answered {
+		byN[c.N] = c
+	}
+	// Every given discussion, as found with --all, must be on lines that
+	// are here unchanged; nothing is written unless all are.
+	type pending struct {
+		c      harvest.Candidate
+		anchor knowledge.Anchor
+	}
+	var todo []pending
 	for _, n := range take {
-		c := byN[n]
+		c, ok := byN[n]
+		if !ok {
+			_, _ = fmt.Fprintf(stderr, "warum harvest: #%d has no answered discussion %d on lines of the new code\n", pr, n)
+			return 1
+		}
+		c = harvest.Locate(ctx, c, store)
+		if c.Location.State != knowledge.Current {
+			_, _ = fmt.Fprintf(stderr, "warum harvest: the lines of discussion %d %s; record a reason with 'warum add' instead\n", n, stateText(c.Location.State))
+			return 1
+		}
+		anchor, err := reviewedAnchor(ctx, store, c)
+		if err != nil {
+			printErr(stderr, fmt.Sprintf("warum harvest: discussion %d:", n), err)
+			return 1
+		}
+		todo = append(todo, pending{c, anchor})
+	}
+	for _, t := range todo {
 		body := text
 		if strings.TrimSpace(body) == "" {
-			body = quoteThread(c.Thread, pr)
+			body = quoteThread(t.c.Thread, pr)
 		}
-		target := fmt.Sprintf("%s:%s", c.Location.Path, lineSpan(c.Location.Start, c.Location.End))
-		sources := []string{c.Root().URL}
+		sources := []string{t.c.Root().URL}
 		if p.URL != "" {
 			sources = append(sources, p.URL)
 		}
-		if code := record(ctx, rootPath(g, target), body, sources, stdout, stderr); code != 0 {
+		if code := saveRecord(store, t.anchor, body, sources, stdout, stderr); code != 0 {
 			return code
 		}
 	}
 	return 0
+}
+
+// reviewedAnchor anchors the lines a candidate found Current, reading them
+// once through store (which refuses links and files outside the
+// repository) and checking that this read still shows the reviewed lines.
+func reviewedAnchor(ctx context.Context, store *knowledge.Store, c harvest.Candidate) (knowledge.Anchor, error) {
+	loc := c.Location
+	lines, ok := store.Lines(loc.Path)
+	if !ok {
+		return knowledge.Anchor{}, unreadable(loc.Path)
+	}
+	a, err := anchorFrom(ctx, store, loc.Path, lines, loc.Start, loc.End)
+	if err != nil {
+		return knowledge.Anchor{}, err
+	}
+	if a.Fingerprint != c.Reviewed.Fingerprint {
+		return knowledge.Anchor{}, fmt.Errorf("%s:%s no longer reads as in the review; record a reason with 'warum add' instead", loc.Path, lineSpan(loc.Start, loc.End))
+	}
+	return a, nil
 }
 
 // parsePullNumber accepts 412 and #412.
@@ -216,17 +250,29 @@ func excerptLine(body string, width int) string {
 	return s
 }
 
-// quoteThread quotes a discussion as a record body.
+// quoteThread quotes a discussion as a record body: its first comments
+// and, if the limit would cut it off, the answer that made it a candidate.
 func quoteThread(t harvest.Thread, pr int) string {
-	var b strings.Builder
-	for i, c := range t.Comments {
-		if i == maxHarvestComments {
-			b.WriteString(">\n> …\n")
-			break
+	keep := make([]int, 0, maxHarvestComments)
+	for i := range t.Comments {
+		if i < maxHarvestComments {
+			keep = append(keep, i)
 		}
-		if i > 0 {
+	}
+	if ans := harvest.Answer(t); ans >= maxHarvestComments {
+		keep[len(keep)-1] = ans
+	}
+	var b strings.Builder
+	prev := -1
+	for k, i := range keep {
+		if k > 0 {
 			b.WriteString(">\n")
 		}
+		if i != prev+1 {
+			b.WriteString("> …\n>\n")
+		}
+		prev = i
+		c := t.Comments[i]
 		lines := strings.Split(strings.TrimSpace(render.SanitizeText(c.Body)), "\n")
 		if len(lines) > maxHarvestLines {
 			lines = append(lines[:maxHarvestLines], "…")
@@ -236,6 +282,9 @@ func quoteThread(t harvest.Thread, pr int) string {
 			b.WriteString(strings.TrimRight("> "+l, " "))
 			b.WriteString("\n")
 		}
+	}
+	if prev < len(t.Comments)-1 {
+		b.WriteString(">\n> …\n")
 	}
 	fmt.Fprintf(&b, "\nQuoted from the review of #%d.", pr)
 	return b.String()
@@ -248,12 +297,6 @@ func openHere(ctx context.Context) (*history.Git, error) {
 		return nil, errors.New("run it inside a git repository")
 	}
 	return g, nil
-}
-
-// rootPath turns a target relative to the repository root into one that
-// record, which resolves paths from the working directory, finds.
-func rootPath(g *history.Git, target string) string {
-	return filepath.Join(g.Root, filepath.FromSlash(target))
 }
 
 // harvestProvider connects to the code host; tests replace it.

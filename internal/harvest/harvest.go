@@ -28,12 +28,14 @@ func (t Thread) Root() forge.ReviewComment { return t.Comments[0] }
 // Candidate is a thread with where its lines are now.
 type Candidate struct {
 	Thread
-	// Asks is true if the first comment asks something and someone else
-	// answered.
+	// Asks is true if a person started the thread with a question.
 	Asks bool
 	// Outdated is true if the pull request changed the lines after the
 	// discussion: the answer may be about code that never landed.
 	Outdated bool
+	// Reviewed is where the discussed lines were in the review, with their
+	// fingerprint then. Empty if the comment does not say.
+	Reviewed knowledge.Anchor
 	// Location is where the discussed lines are in the working tree. Lost
 	// if they cannot be found.
 	Location knowledge.Location
@@ -71,65 +73,79 @@ func Threads(comments []forge.ReviewComment) []Thread {
 // question matches text that asks something.
 var question = regexp.MustCompile(`(?i)\?|\b(why|warum|wieso|weshalb|reason)\b`)
 
-// answered reports whether someone other than the asker, and not a bot,
-// replied.
-func answered(t Thread) bool {
+// Answer returns the index of the first reply by someone other than the
+// asker that is not a bot's, or -1 if there is none.
+func Answer(t Thread) int {
 	root := t.Root()
-	for _, c := range t.Comments[1:] {
+	for i, c := range t.Comments[1:] {
 		if c.Author != root.Author && !c.AuthorIsBot {
-			return true
+			return i + 1
 		}
 	}
-	return false
+	return -1
 }
 
-// Candidates returns the threads worth recording, with where their lines
-// are now. By default these are questions from people, answered by someone
-// else, on lines the pull request kept; all adds every answered thread.
+// Answered returns every answered thread on lines of the new code, not yet
+// located. It reads nothing, so listing what was left out costs nothing.
 // Threads on removed lines are never candidates: there is no code to
 // anchor to.
-func Candidates(ctx context.Context, threads []Thread, src knowledge.Source, all bool) []Candidate {
+func Answered(threads []Thread) []Candidate {
 	var out []Candidate
 	for _, t := range threads {
 		root := t.Root()
-		if root.Side == "LEFT" || !answered(t) || !knowledge.ValidPath(root.Path) {
+		if root.Side == "LEFT" || Answer(t) < 0 || !knowledge.ValidPath(root.Path) {
 			continue
 		}
-		c := Candidate{
+		out = append(out, Candidate{
 			Thread:   t,
 			Asks:     !root.AuthorIsBot && question.MatchString(root.Body),
 			Outdated: root.Line == 0,
-		}
-		if !all && (!c.Asks || c.Outdated) {
-			continue
-		}
-		c.Location = locate(ctx, root, src)
-		out = append(out, c)
+		})
 	}
 	return out
 }
 
-// locate finds the lines a comment is about in the working tree. The diff
-// hunk shows how they read in the review; the comment's commit lets history
-// follow them. If this clone lacks the commit (a squash merge), Resolve
-// looks for them by content.
-func locate(ctx context.Context, c forge.ReviewComment, src knowledge.Source) knowledge.Location {
-	commit, start, end := c.CommitID, c.StartLine, c.Line
+// Wanted reports whether a candidate is listed by default: a question from
+// a person, answered by someone else, on lines the pull request kept.
+func (c Candidate) Wanted() bool { return c.Asks && !c.Outdated }
+
+// Candidates returns the threads worth recording, with where their lines
+// are now: the wanted ones, or with all every answered thread.
+func Candidates(ctx context.Context, threads []Thread, src knowledge.Source, all bool) []Candidate {
+	var out []Candidate
+	for _, c := range Answered(threads) {
+		if all || c.Wanted() {
+			out = append(out, Locate(ctx, c, src))
+		}
+	}
+	return out
+}
+
+// Locate finds the lines a candidate is about in the working tree and sets
+// its Reviewed anchor and Location. The diff hunk shows how the lines read
+// in the review; the comment's commit lets history follow them. Only if
+// this clone lacks the commit (a squash merge) are they looked for by
+// content.
+func Locate(ctx context.Context, c Candidate, src knowledge.Source) Candidate {
+	c.Location = knowledge.Location{State: knowledge.Lost}
+	root := c.Root()
+	commit, start, end := root.CommitID, root.StartLine, root.Line
 	if end == 0 {
-		commit, start, end = c.OriginalCommitID, c.OriginalStartLine, c.OriginalLine
+		commit, start, end = root.OriginalCommitID, root.OriginalStartLine, root.OriginalLine
 	}
 	if start == 0 {
 		start = end
 	}
 	if end < 1 || start < 1 || start > end || end-start >= knowledge.MaxAnchorLines {
-		return knowledge.Location{State: knowledge.Lost}
+		return c
 	}
-	lines := reviewedLines(c.DiffHunk, end-start+1)
+	lines := reviewedLines(root.DiffHunk, end-start+1)
 	if lines == nil {
-		return knowledge.Location{State: knowledge.Lost}
+		return c
 	}
-	a := knowledge.Anchor{Path: c.Path, Start: start, End: end, Fingerprint: knowledge.Fingerprint(lines), Commit: commit}
-	return knowledge.Resolve(ctx, a, src)
+	c.Reviewed = knowledge.Anchor{Path: root.Path, Start: start, End: end, Fingerprint: knowledge.Fingerprint(lines), Commit: commit}
+	c.Location = knowledge.Trace(ctx, c.Reviewed, src)
+	return c
 }
 
 // reviewedLines returns the last n lines of the new side of a diff hunk:

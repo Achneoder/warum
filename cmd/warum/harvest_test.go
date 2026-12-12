@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,5 +218,84 @@ func TestHarvestPointsToDiscussionsItLeftOut(t *testing.T) {
 	out, _, _ = runCmd(t, "harvest", "412", "--all")
 	if !strings.Contains(out, "[1] src/billing.ts:2") || !strings.Contains(out, "(started by a bot)") {
 		t.Errorf("--all:\n%s", out)
+	}
+}
+
+// writeOnRead is standard input that, while the reason is being typed,
+// edits a file.
+type writeOnRead struct {
+	edit func()
+	r    io.Reader
+}
+
+func (w *writeOnRead) Read(p []byte) (int, error) {
+	if w.edit != nil {
+		w.edit()
+		w.edit = nil
+	}
+	return w.r.Read(p)
+}
+
+func TestHarvestDoesNotAnchorToLinesEditedWhileTheReasonIsTyped(t *testing.T) {
+	r, _ := reviewedRepo(t)
+	stdinReader = &writeOnRead{
+		edit: func() {
+			r.Write("src/billing.ts", "export function total(items) {", "  return round(sum(items));", "}")
+		},
+		r: strings.NewReader("Per line, as the tax authority does.\n"),
+	}
+	t.Cleanup(func() { stdinReader = nil })
+	if _, errOut, code := runCmd(t, "harvest", "412", "1", "-m", "-"); code != 1 || !strings.Contains(errOut, "warum add") {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(r.Dir, knowledge.Dir)); !os.IsNotExist(err) {
+		t.Errorf("a record was written for lines the review never saw")
+	}
+}
+
+func TestHarvestNeverWritesIntoARepositoryBehindALink(t *testing.T) {
+	r, host := reviewedRepo(t)
+	other := gittest.New(t)
+	other.Write("a.go", "package a")
+	other.Commit("a")
+	if err := os.Symlink(other.Dir, filepath.Join(r.Dir, "linked")); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	head := r.Commit("link")
+	host.comments[0].Path, host.comments[0].Line, host.comments[0].CommitID = "linked/a.go", 1, head
+	host.comments[0].DiffHunk = "@@ -0,0 +1 @@\n+package a"
+
+	if _, errOut, code := runCmd(t, "harvest", "412", "1"); code != 1 {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+	for _, dir := range []string{r.Dir, other.Dir} {
+		if _, err := os.Stat(filepath.Join(dir, knowledge.Dir)); !os.IsNotExist(err) {
+			t.Errorf("a record was written in %s", dir)
+		}
+	}
+}
+
+func TestHarvestQuotesTheAnswerEvenAfterManyComments(t *testing.T) {
+	r, host := reviewedRepo(t)
+	answer := host.comments[1]
+	host.comments = host.comments[:1]
+	for i := 0; i < maxHarvestComments+2; i++ {
+		host.comments = append(host.comments, forge.ReviewComment{ID: int64(20 + i), InReplyTo: 7,
+			Body: "still wondering", Author: "reviewer", CreatedAt: time.Unix(int64(2+i), 0)})
+	}
+	answer.CreatedAt = time.Unix(100, 0)
+	host.comments = append(host.comments, answer, forge.ReviewComment{ID: 99, InReplyTo: 7, Body: "thanks", Author: "reviewer", CreatedAt: time.Unix(101, 0)})
+
+	if _, errOut, code := runCmd(t, "harvest", "412", "1"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	body := records(t, r)[0].Body
+	for _, want := range []string{"> reviewer: Why per line", "> dev: The tax authority rounds every line", "> …"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+	if n := strings.Count(body, ": "); n > maxHarvestComments {
+		t.Errorf("quotes %d comments, want at most %d:\n%s", n, maxHarvestComments, body)
 	}
 }
