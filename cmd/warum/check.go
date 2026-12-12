@@ -267,9 +267,3 @@ func anchorAt(ctx context.Context, root, target string) (knowledge.Anchor, error
 	}
 	return newAnchor(ctx, &knowledge.Store{Root: g.Root, Git: g}, rel, start, end)
 }
-
-// printErr prints an error that may quote repository content (paths from
-// records, git messages) without its control characters.
-func printErr(w io.Writer, prefix string, err error) {
-	_, _ = fmt.Fprintln(w, prefix, render.Sanitize(err.Error()))
-}

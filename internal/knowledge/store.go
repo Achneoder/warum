@@ -109,6 +109,9 @@ func parseFile(name string, data []byte) (*Record, error) {
 	return r, nil
 }
 
+// errTooLarge refuses a record that Load would skip.
+var errTooLarge = fmt.Errorf("the record would be larger than %d KiB, which is not read back; link to a document instead", maxRecordSize>>10)
+
 // Save writes a record, refusing to overwrite an existing one.
 func (s *Store) Save(r *Record) (string, error) {
 	if err := r.Validate(); err != nil {
@@ -121,12 +124,16 @@ func (s *Store) Save(r *Record) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // records are shared repository content
 		return "", err
 	}
+	data := Format(r)
+	if len(data) > maxRecordSize {
+		return "", errTooLarge
+	}
 	rel := path.Join(Dir, r.ID+".md")
 	f, err := os.OpenFile(filepath.Join(dir, r.ID+".md"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // as above
 	if err != nil {
 		return "", err
 	}
-	if _, err := f.Write(Format(r)); err != nil {
+	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		return "", err
 	}
@@ -143,11 +150,15 @@ func (s *Store) Update(r *Record) (string, error) {
 	if !insideWithoutLinks(s.Root, full) {
 		return "", fmt.Errorf("%s is not a regular file inside the repository", rel)
 	}
+	data := Format(r)
+	if len(data) > maxRecordSize {
+		return "", errTooLarge
+	}
 	f, err := os.OpenFile(full, os.O_WRONLY|os.O_TRUNC, 0) //nolint:gosec // checked above
 	if err != nil {
 		return "", err
 	}
-	if _, err := f.Write(Format(r)); err != nil {
+	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		return "", err
 	}

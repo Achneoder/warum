@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -211,5 +213,95 @@ func TestRecordsAreNotShownForOlderRevisions(t *testing.T) {
 	out, _, code := runCmd(t, "--offline", "--rev", "HEAD~1", "src/billing.ts:2")
 	if code != 0 || strings.Contains(out, "Reason for today's code") {
 		t.Errorf("exit %d; records describe the current code, not old revisions:\n%s", code, out)
+	}
+}
+
+func TestConfirmRefusesRangesWithUncommittedLines(t *testing.T) {
+	r := billingRepo(t)
+	r.Write("src/billing.ts",
+		"export function total(items) {",
+		"  return items.reduce((s, i) => s + round(i, 'line'), 0) + fee;",
+		"}")
+	_, errOut, code := runCmd(t, "confirm", "--offline", "src/billing.ts:1-3")
+	if code != 1 || !strings.Contains(errOut, "line 2 has uncommitted changes") {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(r.Dir, ".warum")); len(entries) != 0 {
+		t.Errorf("a record was written: %v", entries)
+	}
+}
+
+func TestConfirmRefusesToQuoteWhenTheHistoryEndsEarly(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a.ts", `const mode = "strict"`)
+	r.Commit("feat: strict mode for the audit")
+	for i := 0; i <= 20; i++ { // one more reformatting than the walk looks past
+		if i%2 == 0 {
+			r.Write("a.ts", `const mode = 'strict';`)
+		} else {
+			r.Write("a.ts", `const mode = "strict"`)
+		}
+		r.Commit("style: format")
+	}
+	t.Chdir(r.Dir)
+	if _, errOut, code := runCmd(t, "confirm", "--offline", "a.ts:1"); code != 1 || !strings.Contains(errOut, "give the reason with -m") {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(r.Dir, ".warum")); len(entries) != 0 {
+		t.Errorf("a record was written: %v", entries)
+	}
+	if _, errOut, code := runCmd(t, "confirm", "--offline", "a.ts:1", "-m", "Strict for the audit."); code != 0 {
+		t.Errorf("with -m: exit %d: %s", code, errOut)
+	}
+}
+
+func TestConfirmFindsTheOldestOriginAnywhereInALongRange(t *testing.T) {
+	r := gittest.New(t)
+	lines := make([]string, 120)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("const value%03d = compute(%d);", i+1, i)
+	}
+	r.Write("a.ts", lines[100])
+	r.Commit("feat: the first value, long before the others")
+	r.Write("a.ts", lines...)
+	r.Commit("feat: many more values")
+	t.Chdir(r.Dir)
+	_, errOut, code := runCmd(t, "confirm", "--offline", "a.ts:1-120")
+	if code != 0 || !strings.Contains(errOut, "from line 101") {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+}
+
+func TestAddRejectsAnOverlongReasonInsteadOfCuttingIt(t *testing.T) {
+	billingRepo(t)
+	stdinReader = strings.NewReader(strings.Repeat("x", maxReasonBytes+1))
+	t.Cleanup(func() { stdinReader = nil })
+	if _, errOut, code := runCmd(t, "add", "src/billing.ts:2", "-m", "-"); code != 2 || !strings.Contains(errOut, "longer than 64 KiB") {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+}
+
+func TestQueryShowsRecordsBeforeTheFirstCommit(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a.ts", "const mode = 'strict';")
+	t.Chdir(r.Dir)
+	if _, errOut, code := runCmd(t, "add", "a.ts:1", "-m", "Strict for the audit."); code != 0 {
+		t.Fatalf("add: exit %d: %s", code, errOut)
+	}
+	out, errOut, code := runCmd(t, "--offline", "a.ts:1")
+	if code != 0 || !strings.Contains(out, "Strict for the audit.") || !strings.Contains(out, "Could not read the history") {
+		t.Errorf("exit %d:\n%s\n%s", code, out, errOut)
+	}
+}
+
+func TestRecordSanitizesThePathInItsMessages(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file names cannot hold control characters")
+	}
+	r := billingRepo(t)
+	r.Write("evil\x1b[31m.ts", "one line")
+	_, errOut, code := runCmd(t, "add", "evil\x1b[31m.ts:1-5", "-m", "x")
+	if code != 2 || strings.ContainsRune(errOut, 0x1b) || !strings.Contains(errOut, "has only 1 lines") {
+		t.Errorf("exit %d: %q", code, errOut)
 	}
 }

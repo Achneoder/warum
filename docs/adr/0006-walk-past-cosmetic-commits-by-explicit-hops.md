@@ -26,9 +26,16 @@ Walk by explicit hops. A commit is cosmetic for a line when, after normalising w
 quote style and trailing punctuation:
 
 - the same hunk removed an identical line (**reformatted**), or
-- the line is part of the hunk's removed lines joined together (**re-wrapped**), or
-- another hunk of the commit removed an identical, distinctive line (**moved**), or one
-  that is at least 80 % similar (**moved and adapted**).
+- a run of whole added lines around it reads exactly like a run of whole removed lines
+  (**re-wrapped**); runs are matched from both ends of the hunk, so dropping a word
+  (`await x()` becoming `x()`) is never cosmetic, or
+- another hunk of the commit removed an identical, distinctive line (**moved**), or, for a
+  line that was only added, one that is at least 80 % similar (**moved and adapted**).
+
+Single and double quotes are unified; backticks are not, because template literals and raw
+strings mean something else. When several old lines were joined into one, each is blamed
+and the walk continues from the one changed last, so a later fix to part of a statement is
+not hidden behind the line the statement started on.
 
 Lines edited in place are never matched by similarity: `round(x)` becoming `floor(x)` is
 very similar text with a different meaning. Short lines (`}`) are never matched. Every

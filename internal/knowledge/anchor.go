@@ -88,10 +88,11 @@ func Resolve(ctx context.Context, a Anchor, src Source) Location {
 				}
 				return Location{State: Lost}
 			}
-			if newLines, ok := src.Lines(newPath); ok {
-				if at := find(newLines, n, a.Fingerprint, start); at > 0 {
-					return Location{State: Current, Path: newPath, Start: at, End: at + n - 1}
-				}
+			// History says where the lines went; only they count. A copy
+			// elsewhere must not hide that they were edited.
+			if newLines, ok := src.Lines(newPath); ok && start+n-1 <= len(newLines) &&
+				Fingerprint(newLines[start-1:start-1+n]) == a.Fingerprint {
+				return Location{State: Current, Path: newPath, Start: start, End: start + n - 1}
 			}
 			// Some of the lines were edited: the reason may be stale.
 			return Location{State: Changed, Path: newPath, Start: start, End: end}

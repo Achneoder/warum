@@ -161,6 +161,7 @@ func Parse(data []byte) (*Record, error) {
 		anchor  *Anchor
 	)
 	sc := bufio.NewScanner(strings.NewReader(front))
+	sc.Buffer(make([]byte, 0, 4096), maxRecordSize)
 	for n := 1; sc.Scan(); n++ {
 		line := sc.Text()
 		trimmed := strings.TrimSpace(line)
@@ -212,6 +213,9 @@ func Parse(data []byte) (*Record, error) {
 		default:
 			return nil, fmt.Errorf("line %d: unexpected %q", n, trimmed)
 		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
 	}
 	if err := r.Validate(); err != nil {
 		return nil, err

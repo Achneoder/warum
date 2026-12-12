@@ -477,3 +477,57 @@ func TestAnchorWithAnUnknownCommitIsFoundByContent(t *testing.T) {
 		t.Errorf("location = %+v", l)
 	}
 }
+
+func TestParseRejectsFrontMatterItCannotReadToTheEnd(t *testing.T) {
+	valid := string(Format(sample()))
+	front, body, _ := strings.Cut(valid[4:], "\n---\n")
+	text := "---\n" + front + "\nnote: " + strings.Repeat("x", maxRecordSize) + "\n---\n" + body
+	if r, err := Parse([]byte(text)); err == nil {
+		t.Errorf("parsed a record whose front matter was not read to the end: %+v", r.ID)
+	}
+}
+
+func TestStoreRefusesToSaveARecordItWouldNotLoad(t *testing.T) {
+	r, s, a := anchorFixture(t)
+	rec := &Record{ID: NewID(), Status: StatusConfirmed, Anchors: []Anchor{a}, Body: strings.Repeat("Because. ", maxRecordSize/9+1)}
+	if _, err := s.Save(rec); err == nil {
+		t.Fatal("saved an oversized record")
+	}
+	if _, err := os.Stat(filepath.Join(r.Dir, Dir, rec.ID+".md")); !os.IsNotExist(err) {
+		t.Errorf("file was written: %v", err)
+	}
+}
+
+func TestAnEditedAnchorIsNotHiddenByAnUntouchedCopy(t *testing.T) {
+	r := gittest.New(t)
+	code := []string{"func a() error {", "\treturn nil", "}", "", "func b() error {", "\treturn nil", "}"}
+	r.Write("x.go", code...)
+	commit := r.Commit("x")
+	g, _ := history.Open(context.Background(), r.Dir)
+	s := &Store{Root: r.Dir, Git: g}
+	a := Anchor{Path: "x.go", Start: 6, End: 6, Fingerprint: Fingerprint(code[5:6]), Commit: commit}
+	edited := append([]string(nil), code...)
+	edited[5] = "\treturn errors.New(\"b failed\")"
+	r.Write("x.go", edited...)
+	if l := resolve(t, s, a); l.State != Changed || l.Start != 6 {
+		t.Errorf("location = %+v, want line 6 reported as changed", l)
+	}
+}
+
+func TestUpdateRefusesARecordItWouldNotLoadAndKeepsTheOld(t *testing.T) {
+	r := gittest.New(t)
+	s := &Store{Root: r.Dir}
+	rec := sample()
+	if _, err := s.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	big := *rec
+	big.Body = strings.Repeat("Because. ", maxRecordSize/9+1)
+	if _, err := s.Update(&big); err == nil {
+		t.Fatal("updated to an oversized record")
+	}
+	records, _, _ := s.Load()
+	if len(records) != 1 || records[0].Body != rec.Body {
+		t.Errorf("the existing record was damaged: %+v", records)
+	}
+}
