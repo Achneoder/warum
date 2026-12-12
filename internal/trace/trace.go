@@ -106,7 +106,37 @@ func Run(ctx context.Context, g *history.Git, path string, line int, opt Options
 		}
 		res.Skipped = append(res.Skipped, Skipped{SHA: b.Commit, Subject: res.Commit.Subject, Reason: v.Reason})
 		blameOpt.Rev, curPath, curLine = parent, v.OldPath, v.OldLine
+		if len(v.Joined) > 1 {
+			curLine = newestContributor(ctx, g, blameOpt, curPath, curLine, v.Joined)
+		}
 	}
+}
+
+// maxJoined bounds how many lines of a join are blamed to pick one.
+const maxJoined = 10
+
+// newestContributor picks, among the old lines a line was joined from, the
+// one whose last change came last, so a later fix to part of a statement is
+// not hidden behind the line the statement started on. Lines whose commits
+// are on unrelated branches, and any git error, keep the earlier choice.
+func newestContributor(ctx context.Context, g *history.Git, opt history.BlameOptions, path string, line int, joined []int) int {
+	best, err := g.Blame(ctx, path, line, opt)
+	if err != nil {
+		return line
+	}
+	for _, l := range joined[:min(len(joined), maxJoined)] {
+		if l == line {
+			continue
+		}
+		b, err := g.Blame(ctx, path, l, opt)
+		if err != nil || b.Commit == best.Commit {
+			continue
+		}
+		if newer, err := g.IsAncestor(ctx, best.Commit, b.Commit); err == nil && newer {
+			best, line = b, l
+		}
+	}
+	return line
 }
 
 // fileExists reports whether p is a regular file, not following a symbolic

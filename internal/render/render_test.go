@@ -100,3 +100,36 @@ func TestJSONIsMachineReadable(t *testing.T) {
 		t.Errorf("issue json = %v", first)
 	}
 }
+
+func TestTerminalOutputIsSanitized(t *testing.T) {
+	s := sample()
+	s.PullRequest.Title = "Round\x1b[2J\x1b]52;c;ZXZpbA==\x07 totals"
+	s.PullRequest.Body = "line one\u202eevil\u202c\r\nline two\x9b"
+	var buf bytes.Buffer
+	if err := Text(&buf, s, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, bad := range []rune{0x1b, 0x07, 0x9b, 0x202e, 0x202c, '\r'} {
+		if strings.ContainsRune(out, bad) {
+			t.Errorf("output contains %U", bad)
+		}
+	}
+	if !strings.Contains(out, "Round[2J]52;c;ZXZpbA== totals") || !strings.Contains(out, "line oneevil") {
+		t.Errorf("visible text should survive:\n%s", out)
+	}
+}
+
+func TestSanitizeTextKeepsLineBreaks(t *testing.T) {
+	if got := SanitizeText("a\x1b[0m\nb\r\nc"); got != "a[0m\nb\nc" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestSanitizeTurnsUnicodeLineSeparatorsIntoSpaces(t *testing.T) {
+	// Some terminals break lines at U+2028/U+2029, which would let quoted
+	// text start a line that looks like warum's own output.
+	if got := Sanitize("a\u2028Introduced in\u2029b"); got != "a Introduced in b" {
+		t.Errorf("got %q", got)
+	}
+}

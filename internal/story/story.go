@@ -19,6 +19,9 @@ import (
 const (
 	maxThreads = 3
 	maxIssues  = 5
+	// References that cannot be fetched still cost a request each; a
+	// description full of them must not exhaust the rate limit.
+	maxIssueLookups = 10
 	// Review comments within this many lines count as "near" the line.
 	nearLines = 3
 )
@@ -86,18 +89,25 @@ func Build(ctx context.Context, tr *trace.Result, p forge.Provider) *Story {
 		s.Notes = append(s.Notes, fmt.Sprintf("Stopped after looking past %d cosmetic commits; the shown commit may not be the origin.", len(tr.Skipped)))
 	}
 	if p != nil {
-		s.addForge(ctx, p, c)
+		s.addForge(ctx, p, c, tr.Origin.Content)
 	}
 	return s
 }
 
-func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commit) {
+func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commit, originContent string) {
 	prs, err := p.PullRequestsForCommit(ctx, c.SHA)
 	if err != nil {
 		s.Notes = append(s.Notes, "Could not look up pull requests: "+err.Error())
 		return
 	}
 	pr := pickPullRequest(prs)
+	if pr != nil {
+		// Which pull request merged a commit is cached for long; its title
+		// and description are not, so fetch them as they read now.
+		if fresh, err := p.PullRequest(ctx, pr.Number); err == nil {
+			pr = fresh
+		}
+	}
 	if pr == nil {
 		if n, ok := forge.PullNumberFromSubject(c.Subject); ok {
 			if got, err := p.PullRequest(ctx, n); err == nil {
@@ -118,7 +128,12 @@ func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commi
 		if err != nil {
 			s.Notes = append(s.Notes, "Could not fetch review comments: "+err.Error())
 		}
-		s.Discussion = relevantThreads(comments, []string{s.Origin.Path, s.Path}, s.Origin.Line, s.Content)
+		// The review saw the line as the pull request left it, at its
+		// place then; it may have been reformatted or moved since.
+		s.Discussion = relevantThreads(comments, []place{
+			{path: s.Origin.Path, line: s.Origin.Line, content: originContent},
+			{path: s.Path, content: s.Content},
+		})
 	}
 	s.addIssues(ctx, p, refText)
 }
@@ -127,19 +142,23 @@ func (s *Story) addIssues(ctx context.Context, p forge.Provider, text string) {
 	// FindRefs only returns references into the provider's own repository.
 	refs := forge.FindRefs(text, p.Repo())
 	sort.SliceStable(refs, func(i, j int) bool { return refs[i].Closing && !refs[j].Closing })
+	lookups := 0
 	for _, ref := range refs {
-		if len(s.Issues) == maxIssues {
+		if len(s.Issues) == maxIssues || lookups == maxIssueLookups {
 			break
 		}
 		if s.PullRequest != nil && ref.Number == s.PullRequest.Number {
 			continue
 		}
+		lookups++
 		is, err := p.Issue(ctx, ref.Number)
-		if err != nil {
-			if !errors.Is(err, forge.ErrNotFound) {
-				s.Notes = append(s.Notes, fmt.Sprintf("Could not fetch #%d: %v", ref.Number, err))
-			}
+		if errors.Is(err, forge.ErrNotFound) {
 			continue
+		}
+		if err != nil {
+			// Rate limits and outages affect every further lookup too.
+			s.Notes = append(s.Notes, fmt.Sprintf("Could not fetch #%d: %v", ref.Number, err))
+			return
 		}
 		s.Issues = append(s.Issues, LinkedIssue{Issue: *is, Closes: ref.Closing})
 	}
@@ -158,10 +177,18 @@ func pickPullRequest(prs []forge.PullRequest) *forge.PullRequest {
 	return nil
 }
 
+// place is where a line was and how it read there; line is 0 when the
+// position says nothing about the review.
+type place struct {
+	path    string
+	line    int
+	content string
+}
+
 // relevantThreads selects review threads about the line: comments on a
 // file the line lived in whose reviewed code contains the line, or which
-// sit a few lines from it.
-func relevantThreads(comments []forge.ReviewComment, paths []string, line int, content string) []Thread {
+// sit a few lines from where it was.
+func relevantThreads(comments []forge.ReviewComment, places []place) []Thread {
 	type scored struct {
 		thread Thread
 		score  int
@@ -173,7 +200,7 @@ func relevantThreads(comments []forge.ReviewComment, paths []string, line int, c
 		if c.InReplyTo != 0 {
 			continue
 		}
-		score, match := rate(c, paths, line, content)
+		score, match := rate(c, places)
 		if score == 0 {
 			continue
 		}
@@ -206,25 +233,22 @@ func relevantThreads(comments []forge.ReviewComment, paths []string, line int, c
 	return out
 }
 
-func rate(c forge.ReviewComment, paths []string, line int, content string) (int, string) {
-	onPath := false
-	for _, p := range paths {
-		if p != "" && c.Path == p {
-			onPath = true
+func rate(c forge.ReviewComment, places []place) (int, string) {
+	best, match := 0, ""
+	for _, pl := range places {
+		if pl.path == "" || c.Path != pl.path {
+			continue
+		}
+		if n := history.Normalize(pl.content); len(n) >= 4 && hunkContains(c.DiffHunk, n) {
+			return 2, "on this line"
+		}
+		for _, l := range []int{c.Line, c.OriginalLine} {
+			if pl.line > 0 && l > 0 && abs(l-pl.line) <= nearLines {
+				best, match = 1, "near this line"
+			}
 		}
 	}
-	if !onPath {
-		return 0, ""
-	}
-	if n := history.Normalize(content); len(n) >= 4 && hunkContains(c.DiffHunk, n) {
-		return 2, "on this line"
-	}
-	for _, l := range []int{c.Line, c.OriginalLine} {
-		if l > 0 && abs(l-line) <= nearLines {
-			return 1, "near this line"
-		}
-	}
-	return 0, ""
+	return best, match
 }
 
 // hunkContains reports whether a diff hunk shows a line equal to the

@@ -144,8 +144,39 @@ type printer struct {
 
 func (p *printer) line(format string, args ...any) {
 	if p.err == nil {
-		_, p.err = fmt.Fprintf(p.w, format+"\n", args...)
+		_, p.err = fmt.Fprintln(p.w, Sanitize(fmt.Sprintf(format, args...)))
 	}
+}
+
+// SanitizeText is Sanitize for multi-line text: each line is cleaned and
+// line breaks are kept.
+func SanitizeText(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = Sanitize(l)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Sanitize makes text from untrusted sources (pull requests, comments,
+// records in a cloned repository) safe to print on a terminal: control
+// characters, including escape sequences that could rewrite the screen or
+// the clipboard, and bidirectional overrides that make text read
+// differently than it is, are dropped. Line breaks become spaces.
+func Sanitize(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t':
+			return r
+		case r == '\n' || r == '\r' || r == 0x2028 || r == 0x2029:
+			return ' '
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
+			return -1
+		case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x200e, r == 0x200f, r == 0x061c:
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func (p *printer) blank() { p.line("") }

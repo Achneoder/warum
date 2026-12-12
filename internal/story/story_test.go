@@ -22,6 +22,7 @@ type fakeProvider struct {
 	pulls    map[int]*forge.PullRequest
 	comments []forge.ReviewComment
 	issues   map[int]*forge.Issue
+	issueErr error
 	asked    []int
 }
 
@@ -40,6 +41,9 @@ func (f *fakeProvider) ReviewComments(context.Context, int) ([]forge.ReviewComme
 }
 func (f *fakeProvider) Issue(_ context.Context, n int) (*forge.Issue, error) {
 	f.asked = append(f.asked, n)
+	if f.issueErr != nil {
+		return nil, f.issueErr
+	}
 	if is, ok := f.issues[n]; ok {
 		return is, nil
 	}
@@ -186,4 +190,56 @@ func hasNote(s *Story, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestBuildBoundsLookupsOfReferencesThatDoNotExist(t *testing.T) {
+	var refs []string
+	for n := 1; n <= 50; n++ {
+		refs = append(refs, "#"+strconv.Itoa(n))
+	}
+	p := &fakeProvider{repo: shop, prs: []forge.PullRequest{{Number: 100, Body: strings.Join(refs, " ")}}}
+	Build(context.Background(), traced("x", ""), p)
+	if len(p.asked) != maxIssueLookups {
+		t.Errorf("requests %d, want %d", len(p.asked), maxIssueLookups)
+	}
+}
+
+func TestBuildStopsLookingUpIssuesWhenTheHostFails(t *testing.T) {
+	p := &fakeProvider{repo: shop, prs: []forge.PullRequest{{Number: 100, Body: "#1 #2 #3 #4"}}, issueErr: errors.New("rate limited")}
+	s := Build(context.Background(), traced("x", ""), p)
+	if len(p.asked) != 1 || !hasNote(s, "rate limited") {
+		t.Errorf("requests %v, notes %v", p.asked, s.Notes)
+	}
+}
+
+func TestBuildShowsThePullRequestAsItReadsNow(t *testing.T) {
+	merged := time.Unix(100, 0)
+	p := &fakeProvider{
+		repo:  shop,
+		prs:   []forge.PullRequest{{Number: 7, Title: "WIP", MergedAt: &merged}},
+		pulls: map[int]*forge.PullRequest{7: {Number: 7, Title: "Round per line item", MergedAt: &merged}},
+	}
+	s := Build(context.Background(), traced("x", ""), p)
+	if s.PullRequest == nil || s.PullRequest.Title != "Round per line item" {
+		t.Errorf("pull request = %+v", s.PullRequest)
+	}
+}
+
+func TestBuildMatchesReviewsOnTheLineAsThePullRequestLeftIt(t *testing.T) {
+	// The line was moved and adapted after the pull request; the review
+	// quoted it in its original form at its original place.
+	tr := traced("x", "")
+	tr.Path, tr.Content = "src/invoice.ts", "  return roundLine(total);"
+	tr.Origin.Content = `  return round(total, "line")`
+	p := &fakeProvider{
+		repo: shop,
+		prs:  []forge.PullRequest{{Number: 7}},
+		comments: []forge.ReviewComment{
+			{ID: 1, Path: "src/billing.ts", OriginalLine: 90, DiffHunk: "@@ -1 +1 @@\n+  return round(total, \"line\")", Body: "why per line?"},
+		},
+	}
+	s := Build(context.Background(), tr, p)
+	if len(s.Discussion) != 1 || s.Discussion[0].Match != "on this line" {
+		t.Errorf("discussion = %+v", s.Discussion)
+	}
 }

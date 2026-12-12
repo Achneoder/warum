@@ -114,7 +114,9 @@ func parseDiff(out []byte) ([]FileDiff, error) {
 }
 
 func diffPath(raw, prefix string) string {
-	p := unquotePath(raw)
+	// git ends an unquoted name that contains a space with a tab; a tab in
+	// the name itself would have made git quote it.
+	p := unquotePath(strings.TrimSuffix(raw, "\t"))
 	if p == "/dev/null" {
 		return ""
 	}
