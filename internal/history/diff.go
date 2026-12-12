@@ -129,8 +129,7 @@ func (g *Git) DiffToWorktree(ctx context.Context, commit string) ([]FileDiff, er
 	if !IsSHA(commit) {
 		return nil, fmt.Errorf("invalid commit %q", commit)
 	}
-	out, err := g.run(ctx, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-		"--src-prefix=a/", "--dst-prefix=b/", "-M", "-U0", commit, "--")
+	out, err := g.run(ctx, append(diffOptions, commit, "--")...)
 	if err != nil {
 		return nil, err
 	}

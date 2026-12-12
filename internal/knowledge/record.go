@@ -46,12 +46,21 @@ var (
 )
 
 // ValidPath reports whether p is a clean, relative, slash-separated path
-// that stays inside the repository. Records come from repositories that may
-// not be trusted, so anchors pointing elsewhere are rejected.
+// that stays inside the repository's work tree. Records come from
+// repositories that may not be trusted, so anchors pointing elsewhere,
+// including into .git, are rejected.
 func ValidPath(p string) bool {
-	return p != "" && p == path.Clean(p) && !path.IsAbs(p) && p != "." &&
-		!strings.HasPrefix(p, "../") && p != ".." &&
-		!strings.ContainsAny(p, "\\\x00") && (len(p) < 2 || p[1] != ':')
+	if p == "" || p != path.Clean(p) || path.IsAbs(p) || p == "." ||
+		strings.HasPrefix(p, "../") || p == ".." ||
+		strings.ContainsAny(p, "\\\x00") || len(p) >= 2 && p[1] == ':' {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return false
+		}
+	}
+	return true
 }
 
 // Validate checks a record before it is trusted or written.

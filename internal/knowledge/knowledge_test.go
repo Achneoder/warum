@@ -79,7 +79,7 @@ func TestParseRejectsMalformedRecords(t *testing.T) {
 }
 
 func TestParseRejectsAnchorsOutsideTheRepository(t *testing.T) {
-	for _, p := range []string{"../../etc/passwd", "/etc/passwd", "a/../../b", `C:\Windows\win.ini`, "C:/x", "a\\..\\b", ".", "./a.go"} {
+	for _, p := range []string{"../../etc/passwd", "/etc/passwd", "a/../../b", `C:\Windows\win.ini`, "C:/x", "a\\..\\b", ".", "./a.go", ".git/config", "sub/.git/HEAD", ".GIT/config", ".git"} {
 		r := sample()
 		r.Anchors[0].Path = p
 		if _, err := Parse(Format(r)); err == nil {

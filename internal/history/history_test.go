@@ -300,7 +300,10 @@ func TestStripTrailers(t *testing.T) {
 	cases := map[string]string{
 		"Body.\n\nCo-Authored-By: A <a@x>\nSigned-off-by: B <b@x>":      "Body.",
 		"Body.\n\nNot: a trailer paragraph\nbecause this line is prose": "Body.\n\nNot: a trailer paragraph\nbecause this line is prose",
-		"Fixes: #12":                        "",
+		"Fixes: #12": "Fixes: #12", // could be prose; keep it
+		// A final "Word: text" sentence is often the reason itself.
+		"Round per line.\n\nNote: do not change without asking finance.": "Round per line.\n\nNote: do not change without asking finance.",
+		"Why.\n\nChange-Id: I12ab\nReviewed-on: https://x/1":             "Why.",
 		"":                                  "",
 		"First.\n\nSecond paragraph stays.": "First.\n\nSecond paragraph stays.",
 	}
