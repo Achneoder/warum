@@ -11,6 +11,7 @@ import (
 	"github.com/Achneoder/warum/internal/forge"
 	"github.com/Achneoder/warum/internal/history"
 	"github.com/Achneoder/warum/internal/trace"
+	"github.com/Achneoder/warum/internal/tracker"
 )
 
 const sha = "0123456789abcdef0123456789abcdef01234567"
@@ -352,5 +353,27 @@ func TestACopyOfTheCommitAPullRequestWasMergedWithIsToldFromIt(t *testing.T) {
 	if s := BuildWith(context.Background(), traced("fix: reset the sub status (#695)", ""), p,
 		Options{SameChange: func(context.Context, string, string) bool { return false }}); s.PullRequest == nil || s.PullRequest.Number != 697 {
 		t.Errorf("pull request = %+v; a commit that is no copy was told from the pull request it names", s.PullRequest)
+	}
+}
+
+func TestTicketsAreFoundInThePullRequestAndTheCommit(t *testing.T) {
+	links, errs := tracker.ParseAll([]string{`PAY-\d+ https://acme.atlassian.net/browse/{id}`})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	s := &Story{Origin: &Origin{Subject: "fix: rounding", Body: "Also PAY-2."},
+		PullRequest: &forge.PullRequest{Title: "Round per line (PAY-1)", Body: "Closes PAY-3"}}
+	s.AddTickets(links)
+	var ids []string
+	for _, it := range s.Tickets {
+		ids = append(ids, it.ID)
+	}
+	if strings.Join(ids, " ") != "PAY-1 PAY-3 PAY-2" {
+		t.Errorf("tickets = %v", ids)
+	}
+	none := &Story{}
+	none.AddTickets(links)
+	if none.Tickets != nil {
+		t.Error("tickets without a commit")
 	}
 }

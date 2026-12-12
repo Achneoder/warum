@@ -7,13 +7,20 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+### Added
+
+- Tracker links: references to items in Jira, ClickUp, Linear and other trackers
+  outside the code host are listed as **Tickets** with their links, by patterns a team
+  keeps in `.warum/links` or a person sets with `git config warum.link`. Nothing is
+  fetched.
+
 ### Changed
 
 - A line's story is told from the pull request its commit was reviewed in: the one the
-  commit names ("(#12)") if the host confirms the commit belongs to it, or it is a copy
-  of the commit that pull request was merged with (cherry-picked onto a release branch), else the first
-  one merged with it, no longer a later release or integration pull request that also
-  contains it.
+  commit names ("(#12)") if the host confirms the commit belongs to it, or if it is a
+  copy of the commit that pull request was merged with (cherry-picked onto a release
+  branch); else the first one merged with it. No longer a later release or integration
+  pull request that also contains it.
 
 ## [0.1.0] - 2026-12-12
 

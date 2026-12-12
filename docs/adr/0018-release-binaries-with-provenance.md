@@ -21,7 +21,9 @@ The build of `warum` is small: one `go build` per platform, without cgo.
 - Binaries for Linux, macOS and Windows on amd64 and arm64, built without cgo, with
   `-trimpath` and the version set from the tag. They come as `.tar.gz` (`.zip` for
   Windows) with the license, README and changelog. Archives are reproducible: every file
-  gets the commit's time, and the same commit and Go version give the same bytes.
+  gets the commit's time, and the same tagged commit and Go version give the same bytes.
+  (Go writes the module version from the tag into the binary, so a rebuild needs the
+  tag in the clone.)
 - Release binaries are built with the newest stable Go, for its security fixes; `go.mod`
   keeps the oldest Go that builds `warum`. Tests run before the build.
 - `SHA256SUMS` lists every asset. The workflow attests the build provenance of each asset

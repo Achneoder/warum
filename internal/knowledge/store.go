@@ -200,6 +200,27 @@ func (s *Store) Changes(ctx context.Context, commit string) ([]history.FileDiff,
 	return s.Git.DiffToWorktree(ctx, commit)
 }
 
+// maxLinksSize bounds the tracker links file (Dir/links).
+const maxLinksSize = 64 << 10
+
+// Links returns the lines of the tracker links file (Dir/links), nil if
+// there is none. Like records, it is read only as a regular file inside
+// the repository, without following symbolic links.
+func (s *Store) Links() ([]string, error) {
+	full := filepath.Join(s.Root, Dir, "links")
+	if _, err := os.Lstat(full); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if !insideWithoutLinks(s.Root, full) {
+		return nil, errors.New("not a regular file inside the repository")
+	}
+	data, err := readLimited(full, maxLinksSize)
+	if err != nil {
+		return nil, err
+	}
+	return SplitLines(string(data)), nil
+}
+
 // insideWithoutLinks reports whether full is a regular file under root
 // reached without following any symbolic link.
 func insideWithoutLinks(root, full string) bool {
