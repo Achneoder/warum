@@ -1,12 +1,12 @@
 ---
 id: ycbreexb
 status: confirmed
-confirmed: 2026-12-11
+confirmed: 2026-12-12
 anchors:
   - path: internal/forge/github.go
     lines: 61-63
-    fingerprint: d9cf33e23c86a156
-    commit: f04aaa51c4d7d2853385299d33acbea0170f26bf
+    fingerprint: dc0bc10deeb58f4f
+    commit: d4b822bdc98d83eee45d474b1a789295bbfbeea3
 sources:
   - docs/adr/0007-send-credentials-only-to-their-host.md
 ---
