@@ -108,6 +108,12 @@ type Provider interface {
 	CommitURL(sha string) string
 }
 
+// MaxFileSize bounds the files a FileReader reads.
+const MaxFileSize = 1 << 20
+
+// ErrFileTooLarge is returned for files above MaxFileSize.
+var ErrFileTooLarge = errors.New("file too large to compare")
+
 // FileReader is implemented by providers that can read a file as it was in
 // a commit of the repository, which a clone may lack: the commits of a
 // squash-merged pull request.

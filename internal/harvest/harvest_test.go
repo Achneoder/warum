@@ -418,3 +418,86 @@ func TestADiscussionIsNotFollowedPastWhatLandedWithoutItsLines(t *testing.T) {
 		t.Errorf("followed to the last commit although what landed has no such lines: %+v", got)
 	}
 }
+
+func TestLinesDeletedByWhatLandedAreNotFoundByTheirOldText(t *testing.T) {
+	const mergeCommit = "3333333333333333333333333333333333333333"
+	r := gittest.New(t)
+	// The merge deleted the reviewed line; a later copy of it elsewhere in
+	// the file must not take the discussion.
+	r.Write("src/total.ts", "export function total(items) {", "  // per line, like the tax authority", "}",
+		"export function legacyTotal(items) {", "  return items.reduce((s, i) => s + round(i), 0);", "}")
+	r.Commit("squash-merged, later a copy of the old line")
+	g, err := history.Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &knowledge.Store{Root: r.Dir, Git: g}
+	reads := 0
+	revs := func(ctx context.Context, commit, path string) ([]string, bool) {
+		if commit == mergeCommit {
+			return []string{"export function total(items) {", "  // per line, like the tax authority", "}"}, true
+		}
+		return hostRevisions(&reads)(ctx, commit, path)
+	}
+	got := Candidates(context.Background(), Threads(outdatedThread()), s, &Fix{Ends: []string{mergeCommit}, Read: revs}, true)
+	if len(got) != 1 || got[0].Location.State != knowledge.Lost {
+		t.Errorf("a discussion whose lines the merge deleted was placed on a copy of them: %+v", got)
+	}
+}
+
+// gitlabThread is outdatedThread as GitLab reports it: no outdated mark, the
+// line and commit of the version the comment was written on.
+func gitlabThread() []forge.ReviewComment {
+	th := outdatedThread()
+	th[0].Line, th[0].CommitID = 3, reviewedCommit
+	return th
+}
+
+func TestADiscussionWithoutAnOutdatedMarkIsFollowedFromAnEarlierVersion(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("src/total.ts", fix...)
+	r.Commit("squash-merged")
+	g, err := history.Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &knowledge.Store{Root: r.Dir, Git: g}
+	reads := 0
+	got := Candidates(context.Background(), Threads(gitlabThread()), s, &Fix{Ends: []string{lastCommit}, Read: hostRevisions(&reads)}, false)
+	if len(got) != 1 || !got[0].Followed || got[0].Location.State != knowledge.Current || got[0].Reviewed.Commit != lastCommit {
+		t.Errorf("a discussion on an earlier version was not followed to the end: %+v", got)
+	}
+}
+
+func TestADiscussionTheHostPlacedOnTheEndIsNotReadAgain(t *testing.T) {
+	_, s, _ := repo(t)
+	th := gitlabThread()
+	reads := 0
+	Candidates(context.Background(), Threads(th), s, &Fix{Ends: []string{"", reviewedCommit}, Read: hostRevisions(&reads)}, true)
+	Candidates(context.Background(), Threads(th), s, &Fix{Read: hostRevisions(&reads)}, true)
+	if reads != 0 {
+		t.Errorf("%d file reads for discussions already on the pull request's end, or with no end known", reads)
+	}
+}
+
+func TestLinesThePullRequestOnlyMovedAreNotMarkedAsChanged(t *testing.T) {
+	moved := append([]string{"import { round } from './round';", ""}, reviewedVersion...)
+	r := gittest.New(t)
+	r.Write("src/total.ts", moved...)
+	r.Commit("squash-merged")
+	g, err := history.Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &knowledge.Store{Root: r.Dir, Git: g}
+	revs := func(_ context.Context, commit, _ string) ([]string, bool) {
+		if commit == reviewedCommit {
+			return reviewedVersion, true
+		}
+		return moved, commit == lastCommit
+	}
+	got := Candidates(context.Background(), Threads(outdatedThread()), s, &Fix{Read: revs}, true)
+	if len(got) != 1 || got[0].Followed || got[0].Reviewed.Start != 5 || got[0].Location.State != knowledge.Current {
+		t.Errorf("lines that only moved: %+v", got)
+	}
+}

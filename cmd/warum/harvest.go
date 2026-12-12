@@ -364,4 +364,4 @@ func revisions(g *history.Git, p forge.Provider) harvest.Revisions {
 }
 
 // maxRevisionSize bounds the files compared to follow reviewed lines.
-const maxRevisionSize = 1 << 20
+const maxRevisionSize = forge.MaxFileSize

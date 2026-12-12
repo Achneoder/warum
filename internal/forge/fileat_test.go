@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -27,7 +29,7 @@ func TestGitHubReadsAFileAsItWasInACommit(t *testing.T) {
 	gh, _ := newTestGitHub(t, "", nil, func(w http.ResponseWriter, r *http.Request) {
 		path, query = r.URL.EscapedPath(), r.URL.RawQuery
 		enc := base64.StdEncoding.EncodeToString([]byte("line one\nline two\n"))
-		_, _ = w.Write([]byte(`{"type":"file","encoding":"base64","content":"` + enc[:8] + `\n` + enc[8:] + `"}`))
+		_, _ = w.Write([]byte(`{"type":"file","path":"src/50% off.ts","encoding":"base64","content":"` + enc[:8] + `\n` + enc[8:] + `"}`))
 	})
 	got, err := gh.FileAt(context.Background(), sha, "src/50% off.ts")
 	if err != nil {
@@ -56,6 +58,44 @@ func TestGitHubReadsNoFileItCannotNameSafely(t *testing.T) {
 	}
 	if _, err := gh.FileAt(ctx, sha, "src"); err == nil {
 		t.Error("a submodule was read as a file")
+	}
+}
+
+func TestGitHubReadsNoFileALinkPointsTo(t *testing.T) {
+	gh, _ := newTestGitHub(t, "", nil, func(w http.ResponseWriter, _ *http.Request) {
+		// GitHub's answer for src/link.ts, a symbolic link to config/secret.ts
+		_, _ = w.Write([]byte(`{"type":"file","path":"config/secret.ts","encoding":"base64","content":"c2VjcmV0"}`))
+	})
+	if got, err := gh.FileAt(context.Background(), sha, "src/link.ts"); err == nil {
+		t.Errorf("read %q through a link", got)
+	}
+}
+
+func TestFilesAboveTheLimitAreNeitherReadNorCached(t *testing.T) {
+	big := strings.Repeat("x", MaxFileSize+1)
+	gh, _ := newTestGitHub(t, "", nil, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"type":"file","path":"big.txt","encoding":"base64","content":"` + base64.StdEncoding.EncodeToString([]byte(big)) + `"}`))
+	})
+	if _, err := gh.FileAt(context.Background(), sha, "big.txt"); !errors.Is(err, ErrFileTooLarge) {
+		t.Errorf("GitHub: %v", err)
+	}
+	gl := newTestGitLab(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(big + strings.Repeat("y", 4<<20)))
+	})
+	cache := &memCache{m: map[string][]byte{}}
+	gl.cache = cache
+	if _, err := gl.FileAt(context.Background(), sha, "big.txt"); !errors.Is(err, ErrFileTooLarge) {
+		t.Errorf("GitLab: %v", err)
+	}
+	if len(cache.m) != 0 {
+		t.Error("an oversized file was cached")
+	}
+	// An oversized entry already in the cache is not served.
+	gl2 := newTestGitLab(t, "", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("small\n")) })
+	gl2.cache = cache
+	cache.m[gl2.base+gl2.projectPath("/repository/files/big.txt/raw?ref="+sha)] = []byte(big)
+	if got, err := gl2.FileAt(context.Background(), sha, "big.txt"); err != nil || string(got) != "small\n" {
+		t.Errorf("served %d bytes from the cache, %v", len(got), err)
 	}
 }
 

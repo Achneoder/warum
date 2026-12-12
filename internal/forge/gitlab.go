@@ -419,5 +419,22 @@ func (c *GitLab) FileAt(ctx context.Context, commit, path string) ([]byte, error
 	if !history.IsSHA(commit) || !validFilePath(path) {
 		return nil, fmt.Errorf("invalid file %s:%s", commit, path)
 	}
-	return c.getCached(ctx, c.projectPath("/repository/files/"+url.PathEscape(path)+"/raw?ref="+commit), ttlPullsFound)
+	api := c.projectPath("/repository/files/" + url.PathEscape(path) + "/raw?ref=" + commit)
+	key := c.base + api
+	if c.cache != nil {
+		if b, ok := c.cache.Get(key, ttlPullsFound); ok && len(b) <= MaxFileSize {
+			return b, nil
+		}
+	}
+	body, _, err := c.doLimit(ctx, api, MaxFileSize+1)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > MaxFileSize {
+		return nil, ErrFileTooLarge
+	}
+	if c.cache != nil {
+		_ = c.cache.Put(key, body)
+	}
+	return body, nil
 }

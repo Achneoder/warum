@@ -7,6 +7,7 @@ package harvest
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 
@@ -32,8 +33,8 @@ type Candidate struct {
 	// Outdated is true if the pull request changed the lines after the
 	// discussion, often in answer to it.
 	Outdated bool
-	// Followed is true if the lines of an outdated discussion were
-	// followed to what the pull request made of them.
+	// Followed is true if the pull request changed the discussed lines
+	// after the review, and they were followed to what it made of them.
 	Followed bool
 	// Reviewed is where the discussed lines were in the review, with their
 	// fingerprint then; for a Followed discussion, what they became by the
@@ -166,32 +167,48 @@ func Locate(ctx context.Context, c Candidate, src knowledge.Source, fix *Fix) Ca
 	}
 	c.ReviewedLines = lines
 	c.Reviewed = knowledge.Anchor{Path: root.Path, Start: start, End: end, Fingerprint: knowledge.Fingerprint(lines), Commit: commit}
-	if c.Outdated {
-		c = followFix(ctx, c, fix)
+	c, gone := followFix(ctx, c, fix)
+	if gone {
+		return c
 	}
 	c.Location = knowledge.Trace(ctx, c.Reviewed, src)
 	return c
 }
 
-// followFix moves an outdated candidate's Reviewed anchor from the commit
-// the comment was written on to the first of fix.Ends that can be read, or
-// else to the comment's CommitID (where the host last placed it), to what
-// the lines became there. Unchanged if that cannot be done: no later
-// commit, a file not readable at both, or lines that no longer read as
-// reviewed or were deleted outright.
-func followFix(ctx context.Context, c Candidate, fix *Fix) Candidate {
+// followFix moves a candidate's Reviewed anchor from the commit the
+// comment was written on to what the lines became where the pull request
+// ended: the first of fix.Ends that can be read, or else the comment's
+// CommitID (where the host last placed it). Hosts do not all say whether a
+// comment is outdated (GitLab keeps the line of the version it was written
+// on), so this is tried whenever the comment's commit is not an end.
+//
+// Unchanged if that cannot be done: no later commit, a file not readable at
+// both, or lines that no longer read as reviewed. gone reports that the end
+// was read and the lines did not survive it (deleted, or grown past an
+// anchor): then they must not be looked for by their old text, which an
+// untouched copy elsewhere may still match.
+func followFix(ctx context.Context, c Candidate, fix *Fix) (_ Candidate, gone bool) {
 	root := c.Root()
 	from := c.Reviewed.Commit
 	if fix == nil || fix.Read == nil || !history.IsSHA(from) {
-		return c
+		return c, false
+	}
+	var ends []string
+	for _, to := range append(append([]string(nil), fix.Ends...), root.CommitID) {
+		if history.IsSHA(to) {
+			ends = append(ends, to)
+		}
+	}
+	if !c.Outdated && (len(fix.Ends) == 0 || slices.Contains(fix.Ends, from)) {
+		return c, false // on the pull request's end already, or no end known
 	}
 	before, ok := fix.Read(ctx, from, root.Path)
 	if !ok || c.Reviewed.Start < 1 || c.Reviewed.End > len(before) ||
 		knowledge.Fingerprint(before[c.Reviewed.Start-1:c.Reviewed.End]) != c.Reviewed.Fingerprint {
-		return c
+		return c, false
 	}
-	for _, to := range append(append([]string(nil), fix.Ends...), root.CommitID) {
-		if !history.IsSHA(to) || to == from {
+	for _, to := range ends {
+		if to == from {
 			continue
 		}
 		after, ok := fix.Read(ctx, to, root.Path)
@@ -201,16 +218,16 @@ func followFix(ctx context.Context, c Candidate, fix *Fix) Candidate {
 		at := knowledge.Location{State: knowledge.Current, Path: root.Path, Start: c.Reviewed.Start, End: c.Reviewed.End}
 		became, ok := knowledge.Became(before, after, at)
 		if !ok {
-			return c
+			return c, true
 		}
 		lines := after[became.Start-1 : became.End]
-		c.Followed = true
+		c.Followed = became.State == knowledge.Changed
 		c.ReviewedLines = lines
 		c.Reviewed = knowledge.Anchor{Path: root.Path, Start: became.Start, End: became.End,
 			Fingerprint: knowledge.Fingerprint(lines), Commit: to}
-		return c
+		return c, false
 	}
-	return c
+	return c, false
 }
 
 // reviewedLines returns the last n lines of the new side of a diff hunk:

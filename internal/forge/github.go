@@ -352,14 +352,24 @@ func (c *GitHub) FileAt(ctx context.Context, commit, path string) ([]byte, error
 	}
 	var raw struct {
 		Type     string `json:"type"`
+		Path     string `json:"path"`
 		Encoding string `json:"encoding"`
 		Content  string `json:"content"`
 	}
 	if err := c.getJSON(ctx, c.repoPath("/contents/"+strings.Join(segs, "/")+"?ref="+commit), ttlPullsFound, false, &raw); err != nil {
 		return nil, err
 	}
-	if raw.Type != "file" || raw.Encoding != "base64" {
+	// GitHub answers for a symbolic link with the file it points to, under
+	// that file's path: only the path asked for is this file.
+	if raw.Type != "file" || raw.Path != path || raw.Encoding != "base64" {
 		return nil, fmt.Errorf("%s at %.10s cannot be read through the API", path, commit)
 	}
-	return base64.StdEncoding.DecodeString(raw.Content) // skips the line breaks GitHub puts in
+	data, err := base64.StdEncoding.DecodeString(raw.Content) // skips the line breaks GitHub puts in
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > MaxFileSize {
+		return nil, ErrFileTooLarge
+	}
+	return data, nil
 }

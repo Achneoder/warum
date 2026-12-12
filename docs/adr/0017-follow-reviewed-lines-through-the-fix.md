@@ -23,21 +23,25 @@ explains:
 - An answered discussion is offered by default if a person started it and its lines are
   found in the working tree. Whether it asks something no longer matters. Discussions
   started by bots, and those whose lines are not found, are listed only with `--all`.
-- A discussion whose comment is outdated is followed through the fix: its lines are
+- A discussion whose comment is outdated, or was written on a commit that is not where
+  the pull request ended (GitLab marks no comment outdated), is followed through the
+  fix: its lines are
   read as the reviewer saw them (from the clone, or else through the code host API,
   read-only), checked against the comment's diff hunk, and compared with the same file
   where the pull request ended. That end is the merge commit if the host names one for
   a merged pull request (never the test merge of an open one), else the pull request's
   last commit, else the commit the comment names. The first of these that can be read
   decides: if the lines were deleted there, or became more than an anchor may hold, the
-  discussion is not followed further.
+  discussion is lost. It is not looked for by its old text, which a later copy elsewhere
+  may still match.
 - Untouched lines are followed to where they moved. Rewritten lines are followed to the
   lines of every change that overlaps them. From there, history follows them into the
   working tree as for any anchor (ADR 0008). The listing says the pull request changed
   them, and recording still needs them unchanged since.
 - Files are read only by full commit name and by a path inside the repository: no
   absolute paths, no `.` or `..` segments, nothing that could alter the request URL.
-  Each file is read at most once per run and at most 1 MiB.
+  What a symbolic link points to is not read in its place. Each file is read at most
+  once per run and at most 1 MiB; larger answers are neither read on nor cached.
 
 ## Consequences
 
