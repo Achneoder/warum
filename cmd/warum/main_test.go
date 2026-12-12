@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Achneoder/warum/internal/gittest"
 	"github.com/Achneoder/warum/internal/history"
@@ -192,5 +193,17 @@ func TestErrorsAreSanitized(t *testing.T) {
 	printErr(&buf, "warum check:", errors.New("evil\x1b]52;c;ZXZpbA==\x07.txt is not inside the repository"))
 	if got := buf.String(); got != "warum check: evil]52;c;ZXZpbA==.txt is not inside the repository\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestLocateIsFastForDeeplyNestedMissingPaths(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a.txt", "x")
+	r.Commit("init")
+	t.Chdir(r.Dir)
+	start := time.Now()
+	_, _, _ = locate(context.Background(), strings.Repeat("a/", 50000)+"x.ts")
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %v", d)
 	}
 }
