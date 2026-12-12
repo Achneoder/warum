@@ -122,6 +122,19 @@ func (g *Git) IsShallowBoundary(ctx context.Context, sha string) (bool, error) {
 	return false, nil
 }
 
+// IsAncestor reports whether commit a is an ancestor of commit b, or b
+// itself.
+func (g *Git) IsAncestor(ctx context.Context, a, b string) (bool, error) {
+	if !IsSHA(a) || !IsSHA(b) {
+		return false, fmt.Errorf("invalid commits %q, %q", a, b)
+	}
+	out, err := g.run(ctx, "merge-base", a, b)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == a, nil
+}
+
 func (g *Git) run(ctx context.Context, args ...string) ([]byte, error) {
 	return runGit(ctx, g.Root, args...)
 }

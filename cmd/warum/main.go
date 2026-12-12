@@ -105,13 +105,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	path, line, err := parseTarget(positional[0])
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum:", err)
+		printErr(stderr, "warum:", err)
 		return 2
 	}
 
 	st, _, err := explain(ctx, path, line, opt)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum:", err)
+		printErr(stderr, "warum:", err)
 		return 1
 	}
 	if opt.json {
@@ -120,7 +120,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = render.Text(stdout, st, render.Options{Full: opt.full})
 	}
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum:", err)
+		printErr(stderr, "warum:", err)
 		return 1
 	}
 	return 0
@@ -217,11 +217,25 @@ func locate(ctx context.Context, path string) (*history.Git, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	dir := filepath.Dir(abs)
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
+	// With --rev the file's directory may no longer exist; open the
+	// repository from the nearest directory that does and keep the rest.
+	existing, missing := filepath.Dir(abs), ""
+	for {
+		if fi, err := os.Stat(existing); err == nil && fi.IsDir() {
+			break
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			break
+		}
+		missing = filepath.Join(filepath.Base(existing), missing)
+		existing = parent
 	}
-	g, err := history.Open(ctx, dir)
+	if resolved, err := filepath.EvalSymlinks(existing); err == nil {
+		existing = resolved
+	}
+	dir := filepath.Join(existing, missing)
+	g, err := history.Open(ctx, existing)
 	if err != nil {
 		return nil, "", err
 	}
@@ -309,4 +323,10 @@ func buildVersion() string {
 		return info.Main.Version
 	}
 	return "dev"
+}
+
+// printErr prints an error that may quote repository content (paths from
+// records, git messages) without its control characters.
+func printErr(w io.Writer, prefix string, err error) {
+	_, _ = fmt.Fprintln(w, prefix, render.Sanitize(err.Error()))
 }
