@@ -42,6 +42,10 @@ be reported as a change, never the other way round. When several old lines were 
 and the walk continues from the one changed last, so a later fix to part of a statement is
 not hidden behind the line the statement started on.
 
+A line that matches more than one removed line elsewhere (exactly, or equally well when
+adapted) is ambiguous: large refactorings remove lines such as `accountId: string,` many
+times, and following an arbitrary copy would invent an origin. The walk stops there.
+
 Lines edited in place are never matched by similarity: `round(x)` becoming `floor(x)` is
 very similar text with a different meaning. Short lines (`}`) are never matched. Every
 skipped commit is shown to the user with the reason it was skipped.
