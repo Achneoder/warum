@@ -1,6 +1,7 @@
 package history
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -16,6 +17,10 @@ type Verdict struct {
 	// OldPath and OldLine locate the line in the commit's parent.
 	OldPath string
 	OldLine int
+	// Joined lists, for a line joined from several, every old line that
+	// contributed something comparable, OldLine among them. Each may have
+	// its own history.
+	Joined []int
 }
 
 const (
@@ -33,7 +38,9 @@ const (
 )
 
 // Normalize strips what formatters typically change without changing
-// meaning: whitespace, quote style, trailing semicolons and trailing commas
+// meaning: whitespace, single versus double quotes (backticks are kept:
+// template literals and raw strings mean something else), trailing
+// semicolons and trailing commas
 // (at the end of the line or before a closing bracket). Punctuation inside
 // the line is kept: "hello, world" and "hello world" differ.
 func Normalize(s string) string {
@@ -41,7 +48,7 @@ func Normalize(s string) string {
 	for _, r := range s {
 		switch {
 		case unicode.IsSpace(r):
-		case r == '"', r == '`':
+		case r == '"':
 			b.WriteRune('\'')
 		default:
 			b.WriteRune(r)
@@ -86,9 +93,16 @@ func Classify(diffs []FileDiff, path string, line int) Verdict {
 		}
 	}
 	// Same place, joined from or split across several lines.
-	if i := rewrapSource(hunk.Removed, n); i >= 0 {
-		p, l := at(file, hunk, i)
-		return Verdict{Cosmetic: true, Reason: "re-wrapped", OldPath: p, OldLine: l}
+	if src, from, ok := rewrapSource(hunk.Removed, hunk.Added, line-hunk.NewStart); ok {
+		p, l := at(file, hunk, src)
+		v := Verdict{Cosmetic: true, Reason: "re-wrapped", OldPath: p, OldLine: l}
+		if len(from) > 1 {
+			for _, i := range from {
+				_, fl := at(file, hunk, i)
+				v.Joined = append(v.Joined, fl)
+			}
+		}
+		return v
 	}
 	if len(n) < minMoved {
 		return Verdict{}
@@ -110,7 +124,10 @@ func Classify(diffs []FileDiff, path string, line int) Verdict {
 					p, l := at(fd, h, i)
 					return Verdict{Cosmetic: true, Reason: "moved", OldPath: p, OldLine: l}
 				}
-				if len(n) < minAdapted || len(m) < minAdapted {
+				// A line edited in place is only cosmetic if its formatting
+				// alone changed; resemblance to a line elsewhere proves
+				// nothing about it.
+				if len(hunk.Removed) > 0 || len(n) < minAdapted || len(m) < minAdapted {
 					continue
 				}
 				if sim := similarity(n, m); sim >= minAdaptedSimilarity && sim > bestSim {
@@ -140,26 +157,115 @@ func locate(diffs []FileDiff, path string, line int) (*FileDiff, *Hunk) {
 	return nil, nil
 }
 
-// rewrapSource finds where n came from if the hunk only re-wrapped lines:
-// n is part of the removed lines joined together, or a removed line is part
-// of n. It returns the index of the removed line n starts in, or -1.
-func rewrapSource(removed []string, n string) int {
-	norm := make([]string, len(removed))
-	starts := make([]int, len(removed))
-	var joined strings.Builder
-	for i, r := range removed {
-		norm[i] = Normalize(r)
-		starts[i] = joined.Len()
-		joined.WriteString(norm[i])
+// maxWrap bounds how many lines one statement may be wrapped across.
+const maxWrap = 50
+
+// rewrapSource decides whether added[idx] is part of a run of whole lines
+// that reads the same as a run of whole removed lines once normalised: the
+// lines were only joined or split. Runs are matched from the start of the
+// hunk and from its end, so a real change elsewhere in the hunk does not
+// hide a rewrap before or after it, and a removed word (await x() to x())
+// is never cosmetic. It returns the removed line where added[idx] starts and
+// the removed lines it draws on.
+func rewrapSource(removed, added []string, idx int) (int, []int, bool) {
+	if src, from, ok := alignRuns(removed, added, idx, false); ok {
+		return src, from, true
 	}
-	if pos := strings.Index(joined.String(), n); pos >= 0 {
-		for i := len(starts) - 1; i >= 0; i-- {
-			if starts[i] <= pos && norm[i] != "" {
-				return i
+	return alignRuns(removed, added, idx, true)
+}
+
+// alignRuns cuts both sides into runs that normalise to the same text,
+// working forwards or backwards, until they stop matching.
+func alignRuns(removed, added []string, idx int, backwards bool) (int, []int, bool) {
+	r, a := removed, added
+	if backwards {
+		r, a = reversed(removed), reversed(added)
+		idx = len(added) - 1 - idx
+	}
+	// join normalises lines lo..hi-1 of side in their original order.
+	join := func(side []string, lo, hi int) string {
+		part := side[lo:hi]
+		if backwards {
+			part = reversed(part)
+		}
+		return Normalize(strings.Join(part, "\n"))
+	}
+	i, k := 0, 0
+	for k <= idx {
+		si, sk := i, k
+		var x, y string // the removed and added run so far
+		for x != y || x == "" {
+			switch {
+			case len(x) <= len(y) && i < len(r) && i-si < maxWrap:
+				i++
+				x = join(r, si, i)
+			case k < len(a) && k-sk < maxWrap:
+				k++
+				y = join(a, sk, k)
+			case i < len(r) && i-si < maxWrap:
+				i++
+				x = join(r, si, i)
+			default:
+				return 0, nil, false
+			}
+			if !extends(x, y, backwards) && !extends(y, x, backwards) {
+				return 0, nil, false
 			}
 		}
+		if idx >= k {
+			continue
+		}
+		// The run holds added[idx]: find the removed lines under it, by
+		// offsets into the run's text in its original order.
+		start := len(join(a, sk, idx))
+		if backwards {
+			start = len(y) - len(join(a, sk, idx+1))
+		}
+		end := start + len(Normalize(a[idx]))
+		src, srcLo := -1, -1
+		var from []int
+		for j := si; j < i; j++ {
+			lo, hi := len(join(r, si, j)), len(join(r, si, j+1))
+			orig := j
+			if backwards {
+				lo, hi = len(x)-hi, len(x)-lo
+				orig = len(r) - 1 - j
+			}
+			if hi <= lo {
+				continue
+			}
+			if lo <= start && lo > srcLo {
+				src, srcLo = orig, lo
+			}
+			if lo < end && hi > start && len(Normalize(r[j])) >= minComparable {
+				from = append(from, orig)
+			}
+		}
+		if src < 0 {
+			return 0, nil, false
+		}
+		if !slices.Contains(from, src) {
+			from = append(from, src)
+		}
+		slices.Sort(from)
+		return src, from, true
 	}
-	return -1
+	return 0, nil, false
+}
+
+// extends reports whether long continues short in the direction the runs
+// grow: at the end when working forwards, at the start when backwards.
+func extends(long, short string, backwards bool) bool {
+	if backwards {
+		return strings.HasSuffix(long, short)
+	}
+	return strings.HasPrefix(long, short)
+}
+
+func reversed(s []string) []string {
+	out := slices.Clone(s)
+	slices.Reverse(out)
+	return out
 }
 
 // similarity is 1 minus the normalised edit distance of a and b.

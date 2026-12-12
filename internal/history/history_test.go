@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,10 +24,11 @@ func TestParsePorcelainReadsHeadersAndContent(t *testing.T) {
 		"\t\ttotal := round(x)",
 		"",
 	}, "\n")
-	b, err := parsePorcelain([]byte(out))
-	if err != nil {
-		t.Fatal(err)
+	lines, err := parsePorcelain([]byte(out))
+	if err != nil || len(lines) != 1 {
+		t.Fatal(lines, err)
 	}
+	b := lines[0]
 	if b.Commit != "0123456789012345678901234567890123456789" || b.Line != 7 {
 		t.Errorf("commit/line = %s/%d", b.Commit, b.Line)
 	}
@@ -134,6 +136,38 @@ func TestClassify(t *testing.T) {
 			path: "a.ts", line: 8, want: true, reason: "re-wrapped", old: "a.ts", oldLn: 8,
 		},
 		{
+			name: "dropping a word that leaves a substring of the old line is not cosmetic",
+			diffs: []FileDiff{diffOf("a.ts", Hunk{OldStart: 9, OldLines: 1, NewStart: 9, NewLines: 1,
+				Removed: []string{"    await this.sendResetEmail(email);"},
+				Added:   []string{"    this.sendResetEmail(email);"}})},
+			path: "a.ts", line: 9, want: false,
+		},
+		{
+			name: "arguments wrapped one per line with trailing commas are cosmetic",
+			diffs: []FileDiff{diffOf("a.ts", Hunk{OldStart: 3, OldLines: 4, NewStart: 3, NewLines: 1,
+				Removed: []string{"sendInvite(", "  account,", "  gameNight,", ");"},
+				Added:   []string{"sendInvite(account, gameNight);"}})},
+			path: "a.ts", line: 3, want: true, reason: "re-wrapped", old: "a.ts", oldLn: 3,
+		},
+		{
+			name: "a rewrap is found next to a real change in the same hunk",
+			diffs: []FileDiff{diffOf("a.ts", Hunk{OldStart: 20, OldLines: 3, NewStart: 20, NewLines: 2,
+				Removed: []string{"const limit = 10;", "total = items.reduce(", "  (s, i) => s + round(i), 0)"},
+				Added:   []string{"const limit = 20;", "total = items.reduce((s, i) => s + round(i), 0)"}})},
+			path: "a.ts", line: 21, want: true, reason: "re-wrapped", old: "a.ts", oldLn: 21,
+		},
+		{
+			name: "an edited line is not cosmetic because it resembles a line elsewhere",
+			diffs: []FileDiff{
+				diffOf("a.ts", Hunk{OldStart: 5, OldLines: 1, NewStart: 5, NewLines: 1,
+					Removed: []string{"    return this.repo.findOne({ id })"},
+					Added:   []string{"    void this.sendResetEmail(email);"}}),
+				diffOf("b.ts", Hunk{OldStart: 30, OldLines: 1, NewStart: 29, NewLines: 0,
+					Removed: []string{"    void this.sendResetEmail(dto.email);"}}),
+			},
+			path: "a.ts", line: 5, want: false,
+		},
+		{
 			name: "a meaning change that looks similar is not cosmetic",
 			diffs: []FileDiff{diffOf("a.ts", Hunk{OldStart: 3, OldLines: 1, NewStart: 3, NewLines: 1,
 				Removed: []string{"total = items.reduce((s, i) => s + round(i), 0)"},
@@ -208,7 +242,6 @@ func TestNormalize(t *testing.T) {
 		{"call(a, b,)", "call(a, b)"},
 		{"[1, 2, 3,]", "[1,2,3]"},
 		{"key: value,", "key: value"},
-		{"x = `t`;", "x = 't'"},
 	}
 	for _, p := range same {
 		if Normalize(p[0]) != Normalize(p[1]) {
@@ -219,6 +252,10 @@ func TestNormalize(t *testing.T) {
 		{`msg = "hello, world"`, `msg = "hello world"`},
 		{"for (;;) {", "for () {"},
 		{"f(a, b)", "f(ab)"},
+		// A template literal interpolates; a Go raw string keeps \n as two
+		// characters where a quoted string has a line break.
+		{"x = `${a}`", `x = "${a}"`},
+		{"s := `a\\nb`", `s := "a\nb"`},
 	}
 	for _, p := range different {
 		if Normalize(p[0]) == Normalize(p[1]) {
@@ -416,5 +453,56 @@ func TestParseDiffKeepsThePathsOfBinaryChanges(t *testing.T) {
 		if f := files[i]; f.OldPath != w.OldPath || f.NewPath != w.NewPath || f.Binary != w.Binary {
 			t.Errorf("file %d = %+v, want %+v", i, f, w)
 		}
+	}
+}
+
+func TestDiffKeepsPathsWithSpaces(t *testing.T) {
+	// git ends an unquoted ---/+++ path that contains a space with a tab;
+	// it is not part of the name.
+	r := gittest.New(t)
+	r.Write("file with spaces.ts", "a")
+	from := r.Commit("first")
+	r.Write("file with spaces.ts", "b")
+	to := r.Commit("second")
+	g, err := Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := g.Diff(context.Background(), from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].OldPath != "file with spaces.ts" || files[0].NewPath != "file with spaces.ts" {
+		t.Errorf("files = %#v", files)
+	}
+}
+
+func TestClassifyListsEveryLineAJoinedLineDrawsOn(t *testing.T) {
+	diffs := []FileDiff{diffOf("a.ts", Hunk{OldStart: 4, OldLines: 4, NewStart: 4, NewLines: 1,
+		Removed: []string{"if (", "  account.isBanned ||", "  account.isDeleted", ") {"},
+		Added:   []string{"if (account.isBanned || account.isDeleted) {"}})}
+	v := Classify(diffs, "a.ts", 4)
+	if !v.Cosmetic || v.OldLine != 4 || !slices.Equal(v.Joined, []int{4, 5, 6}) {
+		t.Errorf("verdict = %+v", v)
+	}
+}
+
+func TestBlameRangeAttributesEveryLine(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a.txt", "one", "two", "three")
+	first := r.Commit("first")
+	r.Write("a.txt", "one", "TWO", "three")
+	second := r.Commit("second")
+	g, err := Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := g.BlameRange(context.Background(), "a.txt", 1, 3, BlameOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 3 || lines[0].Commit != first || lines[1].Commit != second || lines[2].Commit != first ||
+		lines[2].Content != "three" || lines[2].Line != 3 || lines[2].Summary != "first" {
+		t.Errorf("lines = %+v", lines)
 	}
 }

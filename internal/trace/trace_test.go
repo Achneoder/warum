@@ -226,3 +226,24 @@ func TestIgnoresAnIgnoreRevsFileThatIsASymlink(t *testing.T) {
 		t.Errorf("origin = %q; a symlinked ignore file must not be followed", res.Commit.Subject)
 	}
 }
+
+func TestFollowsTheNewestPartOfAJoinedStatement(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("guard.ts", "if (", "  account.isBanned ||", "  account.isDeleted", ") {")
+	r.Commit("feat: guard banned accounts")
+	r.Write("guard.ts", "if (", "  account.isBanned ||", "  account.deletedAt !== null", ") {")
+	fix := r.Commit("fix: soft-deleted accounts have deletedAt, not isDeleted")
+	r.Write("guard.ts", "if (account.isBanned || account.deletedAt !== null) {")
+	style := r.Commit("style: join the condition")
+
+	res, err := Run(context.Background(), open(t, r), "guard.ts", 1, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Commit.SHA != fix {
+		t.Fatalf("origin = %s, want the fix to part of the statement", res.Commit.Subject)
+	}
+	if len(res.Skipped) != 1 || res.Skipped[0].SHA != style || res.Skipped[0].Reason != "re-wrapped" {
+		t.Errorf("skipped = %+v", res.Skipped)
+	}
+}

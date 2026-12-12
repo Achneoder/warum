@@ -108,13 +108,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	path, line, err := parseTarget(positional[0])
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum:", err)
+		printErr(stderr, "warum:", err)
 		return 2
 	}
 
 	st, _, err := explain(ctx, path, line, opt)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum:", err)
+		printErr(stderr, "warum:", err)
 		return 1
 	}
 	if opt.json {
@@ -123,7 +123,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = render.Text(stdout, st, render.Options{Full: opt.full})
 	}
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum:", err)
+		printErr(stderr, "warum:", err)
 		return 1
 	}
 	return 0
@@ -147,11 +147,27 @@ func explain(ctx context.Context, path string, line int, opt options) (*story.St
 			return nil, nil, err
 		}
 	}
+	sess := &session{git: g, rel: rel}
 	tr, err := trace.Run(ctx, g, rel, line, topt)
 	if err != nil {
-		return nil, nil, err
+		// Without history (no commits yet, a broken clone) recorded
+		// reasons still answer the question.
+		if opt.rev != "" {
+			return nil, nil, err
+		}
+		matches, recNotes := recordsAt(ctx, g, rel, line)
+		if len(matches) == 0 {
+			return nil, nil, err
+		}
+		st := &story.Story{Path: rel, Line: line}
+		if lines, ok := (&knowledge.Store{Root: g.Root, Git: g}).Lines(rel); ok && line <= len(lines) {
+			st.Content = lines[line-1]
+		}
+		st.AddRecorded(matches)
+		st.Notes = append(st.Notes, recNotes...)
+		st.Notes = append(st.Notes, "Could not read the history of this line: "+err.Error())
+		return st, sess, nil
 	}
-	sess := &session{git: g, rel: rel}
 	var notes []string
 	if !opt.offline && !tr.Uncommitted {
 		sess.provider, notes = newProvider(ctx, g, opt.noCache)
@@ -220,11 +236,25 @@ func locate(ctx context.Context, path string) (*history.Git, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	dir := filepath.Dir(abs)
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
+	// With --rev the file's directory may no longer exist; open the
+	// repository from the nearest directory that does and keep the rest.
+	existing, missing := filepath.Dir(abs), ""
+	for {
+		if fi, err := os.Stat(existing); err == nil && fi.IsDir() {
+			break
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			break
+		}
+		missing = filepath.Join(filepath.Base(existing), missing)
+		existing = parent
 	}
-	g, err := history.Open(ctx, dir)
+	if resolved, err := filepath.EvalSymlinks(existing); err == nil {
+		existing = resolved
+	}
+	dir := filepath.Join(existing, missing)
+	g, err := history.Open(ctx, existing)
 	if err != nil {
 		return nil, "", err
 	}
@@ -312,4 +342,10 @@ func buildVersion() string {
 		return info.Main.Version
 	}
 	return "dev"
+}
+
+// printErr prints an error that may quote repository content (paths from
+// records, git messages) without its control characters.
+func printErr(w io.Writer, prefix string, err error) {
+	_, _ = fmt.Fprintln(w, prefix, render.Sanitize(err.Error()))
 }

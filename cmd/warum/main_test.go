@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
 	"os"
@@ -166,5 +167,30 @@ func TestVersion(t *testing.T) {
 	var out bytes.Buffer
 	if code := run(context.Background(), []string{"--version"}, &out, io.Discard); code != 0 || !strings.HasPrefix(out.String(), "warum ") {
 		t.Errorf("exit %d, %q", code, out.String())
+	}
+}
+
+func TestRunExplainsALineInADeletedDirectoryAtAnOlderRevision(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("gone/f.ts", "const reason = 'kept for the audit trail'")
+	r.Commit("feat: add f")
+	r.Git("rm", "-q", "-r", "gone")
+	r.Commit("chore: remove gone")
+	t.Chdir(r.Dir)
+
+	var out, errOut bytes.Buffer
+	if code := run(context.Background(), []string{"--offline", "--rev", "HEAD~1", "gone/f.ts:1"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "feat: add f") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestErrorsAreSanitized(t *testing.T) {
+	var buf bytes.Buffer
+	printErr(&buf, "warum check:", errors.New("evil\x1b]52;c;ZXZpbA==\x07.txt is not inside the repository"))
+	if got := buf.String(); got != "warum check: evil]52;c;ZXZpbA==.txt is not inside the repository\n" {
+		t.Errorf("got %q", got)
 	}
 }
