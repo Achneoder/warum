@@ -142,6 +142,22 @@ In CI on pull requests (GitHub Actions; the full history is needed to find the m
     BASE: ${{ github.base_ref }}
 ```
 
+### Shallow clones
+
+`warum` reads the line's story from the git history, so it can only go back as far as the
+clone does. CI checkouts often fetch a single commit, and `git clone --depth` cuts the
+history too. When a line's origin lies beyond the cut, `warum` shows the oldest commit it
+has and adds the note "The history is shallow, so the line may be older than shown".
+`warum confirm` then does not quote that commit as the reason unless you give one with
+`-m`, and `warum check` stops with "no common history" if the merge base is missing.
+Fetching more history fixes all three:
+
+```sh
+git fetch --deepen=1000   # or: git fetch --unshallow
+```
+
+In CI, check out with `fetch-depth: 0`, as in the example above.
+
 ### With AI agents
 
 Agents are quick to remove code that looks unnecessary. `warum mcp` gives them the
