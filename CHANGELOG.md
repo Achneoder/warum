@@ -10,7 +10,8 @@ the JSON output may still change in minor versions; such changes are listed here
 ### Changed
 
 - A line's story is told from the pull request its commit was reviewed in: the one the
-  commit names ("(#12)") if the host confirms the commit belongs to it, else the first
+  commit names ("(#12)") if the host confirms the commit belongs to it, or it is a copy
+  of the commit that pull request was merged with (cherry-picked onto a release branch), else the first
   one merged with it, no longer a later release or integration pull request that also
   contains it.
 

@@ -146,14 +146,47 @@ func (g *Git) IsAncestor(ctx context.Context, a, b string) (bool, error) {
 	return strings.TrimSpace(string(out)) == a, nil
 }
 
+// SameChange reports whether commits a and b make the same change (equal
+// patch IDs): one was cherry-picked or rebased from the other. False if
+// either is not in the clone.
+func (g *Git) SameChange(ctx context.Context, a, b string) bool {
+	if !IsSHA(a) || !IsSHA(b) {
+		return false
+	}
+	id := func(c string) string {
+		patch, err := g.run(ctx, "diff-tree", "-p", "--no-color", "--no-renames", c)
+		if err != nil || len(patch) == 0 {
+			return ""
+		}
+		out, err := runGitInput(ctx, g.Root, patch, "patch-id", "--stable")
+		if err != nil {
+			return ""
+		}
+		f := strings.Fields(string(out))
+		if len(f) == 0 {
+			return ""
+		}
+		return f[0]
+	}
+	pa := id(a)
+	return pa != "" && pa == id(b)
+}
+
 func (g *Git) run(ctx context.Context, args ...string) ([]byte, error) {
 	return runGit(ctx, g.Root, args...)
 }
 
 func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return runGitInput(ctx, dir, nil, args...)
+}
+
+func runGitInput(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
 	full := append([]string{"-C", dir, "-c", "core.quotePath=false", "-c", "color.ui=never"}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...) //nolint:gosec // arguments are validated by callers; see IsSHA
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0")
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

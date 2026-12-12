@@ -338,3 +338,19 @@ func TestACommitNamingNoPullRequestOfThisRepositoryFallsBackToTheList(t *testing
 		t.Errorf("pull request = %+v, listed %d", s.PullRequest, p.listed)
 	}
 }
+
+func TestACopyOfTheCommitAPullRequestWasMergedWithIsToldFromIt(t *testing.T) {
+	const squash = "2222222222222222222222222222222222222222"
+	p := releaseAndFeature()
+	p.prs = p.prs[:1] // the copy on the release branch is only in the release
+	p.pulls[695].MergeCommit = squash
+	same := func(_ context.Context, a, b string) bool { return a == squash && b == sha }
+	s := BuildWith(context.Background(), traced("fix: reset the sub status (#695)", ""), p, Options{SameChange: same})
+	if s.PullRequest == nil || s.PullRequest.Number != 695 || p.listed != 0 {
+		t.Errorf("pull request = %+v, listed %d; want the one whose merge commit this copies", s.PullRequest, p.listed)
+	}
+	if s := BuildWith(context.Background(), traced("fix: reset the sub status (#695)", ""), p,
+		Options{SameChange: func(context.Context, string, string) bool { return false }}); s.PullRequest == nil || s.PullRequest.Number != 697 {
+		t.Errorf("pull request = %+v; a commit that is no copy was told from the pull request it names", s.PullRequest)
+	}
+}

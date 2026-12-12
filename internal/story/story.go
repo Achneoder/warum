@@ -106,6 +106,19 @@ type Thread struct {
 // Build turns a trace into a story. With a nil provider, or when the
 // provider fails, the story holds what git alone knows, plus a note.
 func Build(ctx context.Context, tr *trace.Result, p forge.Provider) *Story {
+	return BuildWith(ctx, tr, p, Options{})
+}
+
+// Options are what Build may ask of the repository.
+type Options struct {
+	// SameChange reports whether two commits make the same change: a
+	// commit copied onto another branch from the one a pull request was
+	// merged with.
+	SameChange func(ctx context.Context, a, b string) bool
+}
+
+// BuildWith is Build with options.
+func BuildWith(ctx context.Context, tr *trace.Result, p forge.Provider, opt Options) *Story {
 	s := &Story{Path: tr.Path, Line: tr.Line, Content: tr.Content, Uncommitted: tr.Uncommitted, Skipped: tr.Skipped}
 	if tr.Uncommitted {
 		s.Notes = append(s.Notes, "This line has uncommitted changes; there is no history to explain it yet.")
@@ -122,18 +135,19 @@ func Build(ctx context.Context, tr *trace.Result, p forge.Provider) *Story {
 		s.Notes = append(s.Notes, fmt.Sprintf("Stopped after looking past %d cosmetic commits; the shown commit may not be the origin.", len(tr.Skipped)))
 	}
 	if p != nil {
-		s.addForge(ctx, p, c, tr.Origin.Content)
+		s.addForge(ctx, p, c, tr.Origin.Content, opt)
 	}
 	return s
 }
 
-func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commit, originContent string) {
+func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commit, originContent string, opt Options) {
 	// A commit that names its pull request (a squash merge's "(#12)", a
 	// merge commit) was made by it: that is where it was reviewed, even if
 	// a later release or integration pull request also contains it. The
 	// message alone does not prove it (a follow-up commit may name an
 	// earlier pull request), so the host must confirm it: as the commit
-	// the pull request was merged with, or among the commit's pull requests.
+	// the pull request was merged with (or a copy of it, cherry-picked onto
+	// a release branch), or among the commit's pull requests.
 	var named *forge.PullRequest
 	if n, ok := p.PullNumberFromCommit(c.Subject, c.Message()); ok {
 		if got, err := p.PullRequest(ctx, n); err == nil {
@@ -143,7 +157,9 @@ func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commi
 		}
 	}
 	pr := named
-	if named == nil || named.MergeCommit != c.SHA {
+	mergedWith := named != nil && (named.MergeCommit == c.SHA ||
+		opt.SameChange != nil && named.MergeCommit != "" && opt.SameChange(ctx, named.MergeCommit, c.SHA))
+	if !mergedWith {
 		prs, err := p.PullRequestsForCommit(ctx, c.SHA)
 		if err != nil {
 			s.Notes = append(s.Notes, "Could not look up pull requests: "+err.Error())
