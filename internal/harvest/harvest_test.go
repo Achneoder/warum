@@ -43,6 +43,18 @@ func askedAndAnswered(head string) []forge.ReviewComment {
 	}
 }
 
+func TestAnAnswerIsFromAnotherAccountEvenUnderTheSameName(t *testing.T) {
+	ask := forge.ReviewComment{ID: 1, Body: "Why?", Author: "alex", AuthorID: "acc-1"}
+	reply := forge.ReviewComment{ID: 2, InReplyTo: 1, Body: "Because.", Author: "alex", AuthorID: "acc-2"}
+	if Answer(Thread{Comments: []forge.ReviewComment{ask, reply}}) != 1 {
+		t.Error("a reply by another account with the same name is not an answer")
+	}
+	reply.AuthorID = "acc-1"
+	if Answer(Thread{Comments: []forge.ReviewComment{ask, reply}}) != -1 {
+		t.Error("the asker's own follow-up counts as an answer")
+	}
+}
+
 func TestThreadsGroupRepliesAndNumberByStart(t *testing.T) {
 	cs := []forge.ReviewComment{
 		{ID: 30, Body: "later root", CreatedAt: at(5)},

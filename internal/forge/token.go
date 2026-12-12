@@ -87,6 +87,18 @@ func envHost(v string) string {
 	return strings.ToLower(u.Hostname())
 }
 
+// DiscoverBitbucketToken finds a token for Bitbucket Cloud:
+// BITBUCKET_EMAIL with BITBUCKET_API_TOKEN (an Atlassian account's API
+// token), else BITBUCKET_TOKEN (an access token). Either is meant for
+// bitbucket.org, the only Bitbucket warum talks to. "" if none.
+func DiscoverBitbucketToken() (email, token string) {
+	email = strings.TrimSpace(os.Getenv("BITBUCKET_EMAIL"))
+	if t := strings.TrimSpace(os.Getenv("BITBUCKET_API_TOKEN")); email != "" && t != "" {
+		return email, t
+	}
+	return "", strings.TrimSpace(os.Getenv("BITBUCKET_TOKEN"))
+}
+
 // DiscoverGiteaToken finds a token for the Gitea or Forgejo instance at
 // host: GITEA_TOKEN if GITEA_HOST names that host, or FORGEJO_TOKEN if
 // FORGEJO_HOST does. "" if none. Neither variable has a default host: a

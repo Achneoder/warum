@@ -215,7 +215,7 @@ func lookUp(ctx context.Context, p forge.Provider, ref forge.Ref) (*forge.Issue,
 
 func refName(ref forge.Ref) string {
 	if ref.Kind == forge.PullRef {
-		return fmt.Sprintf("!%d", ref.Number)
+		return fmt.Sprintf("pull request %d", ref.Number)
 	}
 	return fmt.Sprintf("#%d", ref.Number)
 }

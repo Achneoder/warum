@@ -155,6 +155,29 @@ func TestGiteaInstancesAreCodebergGiteaComAndThoseTheUserNamed(t *testing.T) {
 	}
 }
 
+func TestBitbucketIsBitbucketOrgOnly(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a", "a")
+	r.Commit("init")
+	g, err := history.Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BITBUCKET_TOKEN", "s3cret")
+	r.Git("remote", "add", "origin", "git@bitbucket.org:acme/shop.git")
+	if p, notes := newProvider(context.Background(), g, true); len(notes) != 0 {
+		t.Errorf("bitbucket.org: notes = %v", notes)
+	} else if _, ok := p.(*forge.Bitbucket); !ok {
+		t.Errorf("bitbucket.org is served by %T", p)
+	}
+	for _, url := range []string{"https://bitbucket.example.com/scm/acme/shop.git", "https://bitbucket.org.evil.example/acme/shop.git"} {
+		r.Git("remote", "set-url", "origin", url)
+		if p, _ := newProvider(context.Background(), g, true); p != nil {
+			t.Errorf("%s is served by %T", url, p)
+		}
+	}
+}
+
 func TestGitLabInstancesAreThoseTheUserNamed(t *testing.T) {
 	r := gittest.New(t)
 	r.Write("a", "a")

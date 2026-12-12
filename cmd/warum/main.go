@@ -236,6 +236,9 @@ func newProvider(ctx context.Context, g *history.Git, noCache bool) (forge.Provi
 		p, err = forge.NewGitHub(forge.GitHubConfig{Repo: repo, Token: forge.DiscoverGitHubToken(ctx), Cache: c, UserAgent: ua})
 	case repo.Host == forge.GitLabHost || slices.Contains(namedHosts(ctx, "gitlab"), repo.Host):
 		p, err = forge.NewGitLab(forge.GitLabConfig{Repo: repo, Token: forge.DiscoverGitLabToken(ctx, repo.Host), Cache: c, UserAgent: ua})
+	case repo.Host == forge.BitbucketHost:
+		email, token := forge.DiscoverBitbucketToken()
+		p, err = forge.NewBitbucket(forge.BitbucketConfig{Repo: repo, Token: token, Email: email, Cache: c, UserAgent: ua})
 	case slices.Contains(forge.GiteaHosts, repo.Host) || slices.Contains(namedHosts(ctx, "gitea"), repo.Host):
 		p, err = forge.NewGitea(forge.GiteaConfig{Repo: repo, Token: forge.DiscoverGiteaToken(repo.Host), Cache: c, UserAgent: ua})
 	case !forge.ValidHost(repo.Host):
