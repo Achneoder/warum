@@ -42,7 +42,7 @@ Exits with 1 if a reason needs a look.
 	}
 	g, _, err := locateDir(ctx, ".")
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum check:", err)
+		printErr(stderr, "warum check:", err)
 		return 2
 	}
 	head := g.Head(ctx)
@@ -54,11 +54,11 @@ Exits with 1 if a reason needs a look.
 	case len(positional) == 1:
 		rev, err := g.ResolveCommit(ctx, positional[0])
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, "warum check:", err)
+			printErr(stderr, "warum check:", err)
 			return 2
 		}
 		if base, err = g.MergeBase(ctx, rev, head); err != nil {
-			_, _ = fmt.Fprintln(stderr, "warum check:", err)
+			printErr(stderr, "warum check:", err)
 			return 2
 		}
 		target.Rev = head
@@ -67,7 +67,7 @@ Exits with 1 if a reason needs a look.
 	}
 	res, err := guard.Check(ctx, g, base, target)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum check:", err)
+		printErr(stderr, "warum check:", err)
 		return 2
 	}
 	for _, inv := range res.Invalid {
@@ -185,13 +185,13 @@ anchors it to the code as it is now, or to the given lines.
 	}
 	g, _, err := locateDir(ctx, ".")
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum keep:", err)
+		printErr(stderr, "warum keep:", err)
 		return 1
 	}
 	store := &knowledge.Store{Root: g.Root, Git: g}
 	records, _, err := store.Load()
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum keep:", err)
+		printErr(stderr, "warum keep:", err)
 		return 1
 	}
 	var r *knowledge.Record
@@ -207,9 +207,9 @@ anchors it to the code as it is now, or to the given lines.
 
 	var anchors []knowledge.Anchor
 	if len(positional) == 2 {
-		a, err := anchorAt(ctx, positional[1])
+		a, err := anchorAt(ctx, g.Root, positional[1])
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, "warum keep:", err)
+			printErr(stderr, "warum keep:", err)
 			return 2
 		}
 		anchors = []knowledge.Anchor{a}
@@ -222,7 +222,7 @@ anchors it to the code as it is now, or to the given lines.
 			}
 			na, err := newAnchor(ctx, store, loc.Path, loc.Start, loc.End)
 			if err != nil {
-				_, _ = fmt.Fprintln(stderr, "warum keep:", err)
+				printErr(stderr, "warum keep:", err)
 				return 1
 			}
 			anchors = append(anchors, na)
@@ -240,7 +240,7 @@ anchors it to the code as it is now, or to the given lines.
 	r.Confirmed = time.Now().UTC()
 	file, err := store.Update(r)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum keep:", err)
+		printErr(stderr, "warum keep:", err)
 		return 1
 	}
 	var at []string
@@ -251,8 +251,9 @@ anchors it to the code as it is now, or to the given lines.
 	return 0
 }
 
-// anchorAt anchors to a "<path>:<line>[-<end>]" given on the command line.
-func anchorAt(ctx context.Context, target string) (knowledge.Anchor, error) {
+// anchorAt anchors to a "<path>:<line>[-<end>]" given on the command line,
+// which must be in the record's repository, rooted at root.
+func anchorAt(ctx context.Context, root, target string) (knowledge.Anchor, error) {
 	path, start, end, err := parseRange(target)
 	if err != nil {
 		return knowledge.Anchor{}, err
@@ -261,5 +262,14 @@ func anchorAt(ctx context.Context, target string) (knowledge.Anchor, error) {
 	if err != nil {
 		return knowledge.Anchor{}, err
 	}
+	if !sameDir(g.Root, root) {
+		return knowledge.Anchor{}, fmt.Errorf("%s is not in this repository (%s)", path, root)
+	}
 	return newAnchor(ctx, &knowledge.Store{Root: g.Root, Git: g}, rel, start, end)
+}
+
+// printErr prints an error that may quote repository content (paths from
+// records, git messages) without its control characters.
+func printErr(w io.Writer, prefix string, err error) {
+	_, _ = fmt.Fprintln(w, prefix, render.Sanitize(err.Error()))
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -266,5 +267,110 @@ func TestCheckRejectsAnInvalidBase(t *testing.T) {
 func TestSummary(t *testing.T) {
 	if got := Summary(&knowledge.Record{Body: "\n## Why\n\n> Keep it.\nmore"}); got != "Why" {
 		t.Errorf("Summary = %q", got)
+	}
+}
+
+func TestEditingTheAnchoredCopyOfARepeatedLineIsReported(t *testing.T) {
+	// Line 9 ("\treturn nil") is anchored; line 3 is identical. Lines
+	// inserted above both before the base must not make the check follow
+	// the other copy.
+	r, g, _ := setup(t, 9, 9)
+	inserted := make([]string, 20)
+	for i := range inserted {
+		inserted[i] = "// header"
+	}
+	r.Write("pay.go", append(inserted, code...)...)
+	r.Commit("docs: header")
+	moved := append(append([]string{}, inserted...), code...)
+	r.Write("pay.go", with(moved, 28, "\treturn refunds.Start(c)")...)
+	res := check(t, r, g, Target{})
+	if len(res.Findings) != 1 || res.Findings[0].Before.Start != 29 {
+		t.Fatalf("findings = %+v, want the edit at line 29 reported", res.Findings)
+	}
+}
+
+func TestChangesToAFileGitShowsAsBinaryAreReported(t *testing.T) {
+	// With "-diff" in .gitattributes git prints no lines for the file.
+	r, g, _ := setup(t, 2, 4)
+	r.Write(".gitattributes", "pay.go -diff")
+	r.Commit("chore: hide pay.go diffs")
+	r.Write("pay.go", with(code, 2, "\t\treturn ErrExpired")...)
+	res := check(t, r, g, Target{})
+	if len(res.Findings) != 1 || res.Findings[0].Effect != Edited {
+		t.Fatalf("findings = %+v, want one edit", res.Findings)
+	}
+	r.Write("pay.go", code...)
+	r.Write("other.txt", "x")
+	if res := check(t, r, g, Target{}); len(res.Findings) != 0 {
+		t.Errorf("unchanged -diff file reported: %+v", res.Findings)
+	}
+}
+
+func TestRewrappingAnchoredCodePasses(t *testing.T) {
+	r, g, _ := setup(t, 5, 5)
+	r.Write("pay.go", with(code, 4, "\treturn gateway.Charge(", "\t\tc,", "\t)")...)
+	if res := check(t, r, g, Target{}); len(res.Findings) != 0 {
+		t.Errorf("findings = %+v, want none for a re-wrapped line", res.Findings)
+	}
+	r.Write("pay.go", with(code, 4, "\treturn gateway.Charge(", "\t\tc, true,", "\t)")...)
+	if res := check(t, r, g, Target{}); len(res.Findings) != 1 {
+		t.Errorf("findings = %+v, want the changed call reported", res.Findings)
+	}
+}
+
+func TestReplacingAnchoredCodeWithASymlinkIsReported(t *testing.T) {
+	// A link's blob is its target text, which could repeat the old code.
+	r, g, _ := setup(t, 5, 5)
+	linkText := strings.Join(code, "\n") + "\n"
+	r.Write("linktarget.tmp", linkText[:len(linkText)-1])
+	link := r.Git("hash-object", "-w", "linktarget.tmp")
+	r.Remove("linktarget.tmp")
+	r.Git("update-index", "--cacheinfo", "120000,"+link+",pay.go")
+	res := check(t, r, g, Target{Rev: history.Index})
+	if len(res.Findings) != 1 || res.Findings[0].Effect != Removed {
+		t.Fatalf("findings = %+v, want the code reported removed", res.Findings)
+	}
+}
+
+// dropCommit removes the anchor commit from a record, as if it had been
+// squash-merged away.
+func dropCommit(t *testing.T, r *gittest.Repo, id string) {
+	t.Helper()
+	f := filepath.Join(r.Dir, ".warum", id+".md")
+	data, _ := os.ReadFile(f)
+	var out []string
+	for _, l := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "commit:") {
+			out = append(out, l)
+		}
+	}
+	if err := os.WriteFile(f, []byte(strings.Join(out, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWithoutHistoryTheRecordedPlaceIsStillCertain(t *testing.T) {
+	r, g, id := setup(t, 9, 9)
+	dropCommit(t, r, id)
+	r.Commit("chore: record without commit")
+	r.Write("pay.go", with(code, 2, "\t\treturn ErrExpired")...) // the other copy
+	if res := check(t, r, g, Target{}); len(res.Findings) != 0 {
+		t.Errorf("findings = %+v, want none", res.Findings)
+	}
+}
+
+func TestWithoutHistoryAnEditToAnyCopyIsChecked(t *testing.T) {
+	// The anchor's commit is unknown (squash-merged away), and lines were
+	// inserted above, so the base location is found by content only and
+	// may be the wrong copy of "\treturn nil".
+	r, g, id := setup(t, 9, 9)
+	dropCommit(t, r, id)
+	inserted := []string{"// a", "// b", "// c", "// d", "// e"}
+	r.Write("pay.go", append(inserted, code...)...)
+	r.Commit("docs: header, record without commit")
+	moved := append(append([]string{}, inserted...), code...)
+	r.Write("pay.go", with(moved, 13, "\treturn refunds.Start(c)")...) // the anchored copy, now line 14
+	if res := check(t, r, g, Target{}); len(res.Findings) != 1 {
+		t.Errorf("findings = %+v, want the edit reported", res.Findings)
 	}
 }

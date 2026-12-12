@@ -121,9 +121,6 @@ func Check(ctx context.Context, g *history.Git, base string, target Target) (*Re
 				res.Unresolved++
 				continue
 			}
-			if !overlaps(diffs, was) {
-				continue // moved or renamed at most
-			}
 			// Follow the lines as they are at the base, edited since the
 			// record or not: only this change matters here.
 			n := was.End - was.Start + 1
@@ -131,6 +128,20 @@ func Check(ctx context.Context, g *history.Git, base string, target Target) (*Re
 				Path: was.Path, Start: was.Start, End: was.End,
 				Fingerprint: knowledge.Fingerprint(lines[was.Start-1 : was.End]),
 				Commit:      base,
+			}
+			// Where history placed the lines, or where they were recorded,
+			// is certain. Found only by content, the record may be about
+			// another copy of the same lines: then any copy counts.
+			certain := was.Path == a.Path && was.Start == a.Start
+			if !certain && a.Commit != "" {
+				_, err := before.Changes(ctx, a.Commit)
+				certain = err == nil
+			}
+			if certain && !overlaps(diffs, was) || !certain && !touchesAnyCopy(diffs, was, lines, at.Fingerprint) {
+				continue // moved or renamed at most
+			}
+			if reformatted(diffs, was) {
+				continue // the same tokens, wrapped or indented differently
 			}
 			now := knowledge.Resolve(ctx, at, after)
 			if now.State == knowledge.Current {
@@ -153,6 +164,47 @@ func Check(ctx context.Context, g *history.Git, base string, target Target) (*Re
 	return res, nil
 }
 
+// touchesAnyCopy reports whether the diff touches loc or another block at
+// the base with the same fingerprint: if the base location was ambiguous,
+// the change may affect the copy the record is about.
+func touchesAnyCopy(diffs []history.FileDiff, loc knowledge.Location, lines []string, fp string) bool {
+	if overlaps(diffs, loc) {
+		return true
+	}
+	n := loc.End - loc.Start + 1
+	for i := 0; i+n <= len(lines); i++ {
+		if i+1 != loc.Start && knowledge.Fingerprint(lines[i:i+n]) == fp &&
+			overlaps(diffs, knowledge.Location{State: knowledge.Current, Path: loc.Path, Start: i + 1, End: i + n}) {
+			return true
+		}
+	}
+	return false
+}
+
+// reformatted reports whether every change the diff makes around loc keeps
+// the same tokens, e.g. a formatter wrapping a call over several lines.
+func reformatted(diffs []history.FileDiff, loc knowledge.Location) bool {
+	found := false
+	for _, d := range diffs {
+		if d.OldPath != loc.Path {
+			continue
+		}
+		if d.Binary || d.NewPath == "" {
+			return false // no lines to compare, or deleted
+		}
+		for _, h := range d.Hunks {
+			if !hunkOverlaps(h, loc) {
+				continue
+			}
+			found = true
+			if history.Normalize(strings.Join(h.Removed, "")) != history.Normalize(strings.Join(h.Added, "")) {
+				return false
+			}
+		}
+	}
+	return found
+}
+
 // overlaps reports whether the diff deletes, replaces or inserts lines
 // within loc.
 func overlaps(diffs []history.FileDiff, loc knowledge.Location) bool {
@@ -160,24 +212,24 @@ func overlaps(diffs []history.FileDiff, loc knowledge.Location) bool {
 		if d.OldPath != loc.Path {
 			continue
 		}
-		if d.NewPath == "" {
-			return true // file deleted
+		if d.NewPath == "" || d.Binary {
+			return true // deleted, or changed in lines git does not show
 		}
 		for _, h := range d.Hunks {
-			if h.OldLines == 0 {
-				// inserted after line OldStart: inside if between two
-				// anchored lines
-				if h.OldStart >= loc.Start && h.OldStart < loc.End {
-					return true
-				}
-				continue
-			}
-			if h.OldStart <= loc.End && h.OldStart+h.OldLines-1 >= loc.Start {
+			if hunkOverlaps(h, loc) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func hunkOverlaps(h history.Hunk, loc knowledge.Location) bool {
+	if h.OldLines == 0 {
+		// inserted after line OldStart: inside if between two anchored lines
+		return h.OldStart >= loc.Start && h.OldStart < loc.End
+	}
+	return h.OldStart <= loc.End && h.OldStart+h.OldLines-1 >= loc.Start
 }
 
 // fixedChanges is a Source for the target of a change: the diff from the

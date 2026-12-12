@@ -69,7 +69,13 @@ func (s *RevSource) Lines(p string) ([]string, bool) {
 	if !ValidPath(p) {
 		return nil, false
 	}
-	data, err := s.Git.ReadFile(context.Background(), s.Rev, p, maxFileSize)
+	// Like the work tree, only regular files: a symbolic link's blob is
+	// its target text, which could repeat the code it replaced.
+	ctx := context.Background()
+	if mode, err := s.Git.FileMode(ctx, s.Rev, p); err != nil || mode != "100644" && mode != "100755" {
+		return nil, false
+	}
+	data, err := s.Git.ReadFile(ctx, s.Rev, p, maxFileSize)
 	if err != nil {
 		return nil, false
 	}

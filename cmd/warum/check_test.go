@@ -170,3 +170,34 @@ func TestKeepDoesNotWriteThroughASymlinkedRecord(t *testing.T) {
 		t.Error("file outside the repository was changed")
 	}
 }
+
+func TestKeepRefusesLinesInAnotherRepository(t *testing.T) {
+	_, id := recordedRepo(t)
+	other := gittest.New(t)
+	other.Write("x.ts", "export const x = 1;")
+	other.Commit("x")
+	_, errOut, code := runCmd(t, "keep", id, filepath.Join(other.Dir, "x.ts")+":1")
+	if code == 0 || !strings.Contains(errOut, "not in this repository") {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+}
+
+func TestKeepSanitizesErrorsFromRecords(t *testing.T) {
+	r, id := recordedRepo(t)
+	// A record whose anchor path carries terminal escapes, and whose code
+	// is gone, so keep cannot re-anchor and reports the path.
+	f := filepath.Join(r.Dir, ".warum", id+".md")
+	data, _ := os.ReadFile(f)
+	bad := strings.Replace(string(data), "path: src/billing.ts", `path: "src/\u001b]0;pwned\u0007.ts"`, 1)
+	if err := os.WriteFile(f, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.Write("src/\x1b]0;pwned\x07.ts", "a") // shorter than the anchored range
+	_, errOut, code := runCmd(t, "keep", id)
+	if code == 0 || !strings.Contains(errOut, "pwned") {
+		t.Fatalf("exit %d: %q; want an error naming the file", code, errOut)
+	}
+	if strings.ContainsAny(errOut, "\x1b\x07") {
+		t.Errorf("stderr carries control characters: %q", errOut)
+	}
+}

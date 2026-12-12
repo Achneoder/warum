@@ -51,6 +51,33 @@ func (g *Git) ReadFile(ctx context.Context, rev, path string, limit int64) ([]by
 	return g.run(ctx, "cat-file", "blob", spec)
 }
 
+// FileMode returns the git file mode of path at rev, a commit SHA or Index
+// (e.g. 100644, or 120000 for a symbolic link), or "" if it is not there.
+func (g *Git) FileMode(ctx context.Context, rev, path string) (string, error) {
+	var out []byte
+	var err error
+	switch {
+	case rev == Index:
+		out, err = g.run(ctx, "ls-files", "-s", "-z", "--", path)
+	case IsSHA(rev):
+		out, err = g.run(ctx, "ls-tree", "-z", "--full-tree", rev, "--", path)
+	default:
+		return "", fmt.Errorf("invalid revision %q", rev)
+	}
+	if err != nil {
+		return "", err
+	}
+	for _, rec := range bytes.Split(out, []byte{0}) {
+		meta, p, ok := strings.Cut(string(rec), "\t")
+		if ok && p == path {
+			if f := strings.Fields(meta); len(f) > 0 {
+				return f[0], nil
+			}
+		}
+	}
+	return "", nil
+}
+
 // ListDir returns the files directly inside dir at commit, without
 // descending into subdirectories.
 func (g *Git) ListDir(ctx context.Context, commit, dir string) ([]TreeEntry, error) {

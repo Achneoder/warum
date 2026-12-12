@@ -40,6 +40,15 @@ because an identical line exists elsewhere gives false confidence.
 
 - Removing code with a recorded reason takes one extra, visible step. That is the
   purpose.
+- Fingerprints ignore whitespace (ADR 0006), also inside string literals: changing
+  `"a b"` to `"ab"` passes as reformatting. Telling them apart needs a tokenizer per
+  language, which belongs to syntax-aware anchors (roadmap stage 6). Re-wrapping is
+  recognised the same way: a change counts as cosmetic when the touched lines hold the
+  same normalised text before and after.
+- Where the base location of an anchor is uncertain (no usable commit, and the lines
+  are not where they were recorded), a change to any copy of the same lines is checked.
+- Files git shows only as "binary" (binary content, or `-diff` in `.gitattributes`)
+  count as touched; the fingerprint then decides.
 - Anchors that were already lost at the base cannot be checked; `check` reports their
   number and `warum list` shows them.
 - Changing a record file for any other reason in the same change also acknowledges
