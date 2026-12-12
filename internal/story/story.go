@@ -15,6 +15,7 @@ import (
 	"github.com/Achneoder/warum/internal/history"
 	"github.com/Achneoder/warum/internal/knowledge"
 	"github.com/Achneoder/warum/internal/trace"
+	"github.com/Achneoder/warum/internal/tracker"
 )
 
 const (
@@ -47,6 +48,9 @@ type Story struct {
 	PullRequest *forge.PullRequest `json:"pull_request,omitempty"`
 	Discussion  []Thread           `json:"discussion,omitempty"`
 	Issues      []LinkedIssue      `json:"issues,omitempty"`
+	// Tickets are references to items in trackers outside the code host,
+	// linked by the team's patterns and not fetched.
+	Tickets []tracker.Item `json:"tickets,omitempty"`
 
 	Notes []string `json:"notes,omitempty"`
 }
@@ -73,6 +77,19 @@ func (s *Story) AddRecorded(matches []knowledge.Match) {
 			Reason: m.Record.Body, Sources: m.Record.Sources,
 		})
 	}
+}
+
+// AddTickets links the tracker items that the origin commit and its pull
+// request name.
+func (s *Story) AddTickets(links []tracker.Link) {
+	if len(links) == 0 || s.Origin == nil {
+		return
+	}
+	text := s.Origin.Subject + "\n" + s.Origin.Body
+	if s.PullRequest != nil {
+		text = s.PullRequest.Title + "\n" + s.PullRequest.Body + "\n" + text
+	}
+	s.Tickets = tracker.Find(text, links)
 }
 
 // Origin is the commit that gave the line its meaning.

@@ -7,6 +7,13 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+### Added
+
+- Tracker links: references to items in Jira, ClickUp, Linear and other trackers
+  outside the code host are listed as **Tickets** with their links, by patterns a team
+  keeps in `.warum/links` or a person sets with `git config warum.link`. Nothing is
+  fetched.
+
 ## [0.1.0] - 2026-12-12
 
 The first release.

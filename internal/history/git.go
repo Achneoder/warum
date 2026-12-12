@@ -76,6 +76,16 @@ func (g *Git) RemoteURL(ctx context.Context, remote string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// ConfigAll returns every value of a configuration key, from all scopes;
+// none if it is not set.
+func (g *Git) ConfigAll(ctx context.Context, key string) []string {
+	out, err := g.run(ctx, "config", "--get-all", "--", key)
+	if err != nil {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+}
+
 // Head returns the SHA of the checked-out commit, or "" in a repository
 // without commits.
 func (g *Git) Head(ctx context.Context) string {
