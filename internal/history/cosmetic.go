@@ -38,31 +38,79 @@ const (
 )
 
 // Normalize strips what formatters typically change without changing
-// meaning: whitespace, single versus double quotes (backticks are kept:
-// template literals and raw strings mean something else), trailing
-// semicolons and trailing commas
-// (at the end of the line or before a closing bracket). Punctuation inside
-// the line is kept: "hello, world" and "hello world" differ.
+// meaning: whitespace outside string literals, single versus double quotes
+// (backticks are kept: template literals and raw strings mean something
+// else), trailing semicolons and trailing commas (at the end of the line or
+// before a closing bracket). Punctuation is kept: "hello, world" and
+// "hello world" differ, and so do "a b" and "ab", because formatters never
+// change the inside of a string.
+//
+// Strings are recognised without knowing the language: a quote that closes
+// on the same line, where a ' opens one only if no letter or digit comes
+// right before it (so "don't" in a comment is not one). A misread string
+// only makes the comparison stricter.
 func Normalize(s string) string {
-	var b strings.Builder
-	for _, r := range s {
+	rs := []rune(s)
+	out := make([]rune, 0, len(rs))
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
 		switch {
 		case unicode.IsSpace(r):
-		case r == '"':
-			b.WriteRune('\'')
+		case (r == '"' || r == '`' || r == '\'' && opensQuote(rs, i)) && closesOnLine(rs, i):
+			end := closesAt(rs, i)
+			out = append(out, quoteOf(r))
+			out = append(out, rs[i+1:end]...)
+			out = append(out, quoteOf(r))
+			i = end
+		case r == ',' && closesBracketOrEnds(rs, i+1):
 		default:
-			b.WriteRune(r)
+			out = append(out, quoteOf(r))
 		}
 	}
-	out := []rune(b.String())
-	kept := out[:0]
-	for i, r := range out {
-		if r == ',' && (i+1 == len(out) || strings.ContainsRune(")]}", out[i+1])) {
-			continue
-		}
-		kept = append(kept, r)
+	return strings.TrimRight(string(out), ";,")
+}
+
+// quoteOf maps double quotes to single ones; other runes stay.
+func quoteOf(r rune) rune {
+	if r == '"' {
+		return '\''
 	}
-	return strings.TrimRight(string(kept), ";,")
+	return r
+}
+
+// opensQuote reports whether the ' at i can start a string: not right after
+// a letter or digit, as in "don't".
+func opensQuote(rs []rune, i int) bool {
+	return i == 0 || !unicode.IsLetter(rs[i-1]) && !unicode.IsDigit(rs[i-1])
+}
+
+func closesOnLine(rs []rune, i int) bool { return closesAt(rs, i) > 0 }
+
+// closesAt returns the index of the quote that closes the one at i on the
+// same line, honouring backslash escapes, or -1.
+func closesAt(rs []rune, i int) int {
+	for j := i + 1; j < len(rs); j++ {
+		switch rs[j] {
+		case '\\':
+			j++
+		case '\n':
+			return -1
+		case rs[i]:
+			return j
+		}
+	}
+	return -1
+}
+
+// closesBracketOrEnds reports whether only whitespace stands between i and
+// a closing bracket or the end: a comma there is a trailing comma.
+func closesBracketOrEnds(rs []rune, i int) bool {
+	for ; i < len(rs); i++ {
+		if !unicode.IsSpace(rs[i]) {
+			return strings.ContainsRune(")]}", rs[i])
+		}
+	}
+	return true
 }
 
 // Classify decides whether the commit described by diffs changed the meaning

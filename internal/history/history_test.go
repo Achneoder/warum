@@ -242,6 +242,9 @@ func TestNormalize(t *testing.T) {
 		{"call(a, b,)", "call(a, b)"},
 		{"[1, 2, 3,]", "[1,2,3]"},
 		{"key: value,", "key: value"},
+		{`  foo("a b", c);`, `foo('a b',c)`},
+		{"//  don't   stop", "// don't stop"},
+		{"call(\"x, y\",\n)", `call("x, y")`},
 	}
 	for _, p := range same {
 		if Normalize(p[0]) != Normalize(p[1]) {
@@ -256,6 +259,12 @@ func TestNormalize(t *testing.T) {
 		// characters where a quoted string has a line break.
 		{"x = `${a}`", `x = "${a}"`},
 		{"s := `a\\nb`", `s := "a\nb"`},
+		// Formatters never touch the inside of a string.
+		{`return "a b"`, `return "ab"`},
+		{`return 'a  b'`, `return 'a b'`},
+		{"x = `a  b`", "x = `a b`"},
+		{`f("a,)")`, `f("a)")`},
+		{`s = "say \"hi there\""`, `s = "say \"hithere\""`},
 	}
 	for _, p := range different {
 		if Normalize(p[0]) == Normalize(p[1]) {
