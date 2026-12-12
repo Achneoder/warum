@@ -1,0 +1,422 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Achneoder/warum/internal/history"
+	"github.com/Achneoder/warum/internal/knowledge"
+	"github.com/Achneoder/warum/internal/render"
+	"github.com/Achneoder/warum/internal/story"
+	"github.com/Achneoder/warum/internal/trace"
+)
+
+// stringList is a repeatable string flag.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ", ") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
+
+func runAdd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("warum add", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	reason := fs.String("m", "", "the reason, in Markdown (required; '-' reads it from standard input)")
+	var sources stringList
+	fs.Var(&sources, "source", "a link to where the reason comes from (repeatable)")
+	fs.Usage = func() {
+		_, _ = fmt.Fprintln(stderr, "Usage: warum add <path>:<line>[-<end>] -m <reason> [--source <url>]...")
+		fs.PrintDefaults()
+	}
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return usageExit(err)
+	}
+	if len(positional) != 1 {
+		fs.Usage()
+		return 2
+	}
+	text, err := readReason(*reason, stdinReader)
+	if err != nil {
+		printErr(stderr, "warum add:", err)
+		return 2
+	}
+	if strings.TrimSpace(text) == "" {
+		_, _ = fmt.Fprintln(stderr, "warum add: a reason is required (-m)")
+		return 2
+	}
+	return record(ctx, positional[0], text, sources, stdout, stderr)
+}
+
+func runConfirm(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("warum confirm", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	reason := fs.String("m", "", "your summary of the reason (default: quote the origin commit's message)")
+	offline := fs.Bool("offline", false, "use git history only; do not contact the code host")
+	fs.Usage = func() {
+		_, _ = fmt.Fprintln(stderr, "Usage: warum confirm <path>:<line>[-<end>] [-m <reason>]")
+		_, _ = fmt.Fprintln(stderr, "\nRecords what the history says about the lines: the origin commit,")
+		_, _ = fmt.Fprintln(stderr, "its pull request and the issues it resolves, as a confirmed reason.")
+		fs.PrintDefaults()
+	}
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return usageExit(err)
+	}
+	if len(positional) != 1 {
+		fs.Usage()
+		return 2
+	}
+	path, start, end, err := parseRange(positional[0])
+	if err != nil {
+		printErr(stderr, "warum confirm:", err)
+		return 2
+	}
+	line, others, err := originLine(ctx, path, start, end)
+	if err != nil {
+		printErr(stderr, "warum confirm:", err)
+		return 1
+	}
+	st, sess, err := explain(ctx, path, line, options{offline: *offline, maxDepth: trace.DefaultMaxDepth})
+	if err != nil {
+		printErr(stderr, "warum confirm:", err)
+		return 1
+	}
+	if st.Origin == nil {
+		_, _ = fmt.Fprintln(stderr, "warum confirm: the lines have no history yet; commit them first, or use 'warum add'")
+		return 1
+	}
+	if start != end {
+		_, _ = fmt.Fprintf(stderr, "Quoting the oldest origin among the lines, from line %d.\n", line)
+	}
+	text, err := readReason(*reason, stdinReader)
+	if err != nil {
+		printErr(stderr, "warum confirm:", err)
+		return 2
+	}
+	if strings.TrimSpace(text) == "" {
+		if st.Incomplete {
+			_, _ = fmt.Fprintln(stderr, "warum confirm: the history ends before the line's origin (shallow clone or too many cosmetic commits), so the quoted commit may be the wrong one; fetch more history, or give the reason with -m")
+			return 1
+		}
+		text = quoteCommit(st)
+	}
+	sources := sourcesOf(st, sess)
+	for _, sha := range others {
+		sources = append(sources, commitSource(sess, sha))
+	}
+	return record(ctx, positional[0], text, sources, stdout, stderr)
+}
+
+// originLine picks the line of start..end whose origin is oldest: in a
+// block, that is where its logic was introduced; later origins are edits.
+// Lines too short to say anything ("}") are not considered. It also returns
+// the other origins found, newest first, to be kept as sources. Lines with
+// uncommitted changes are refused: their reason is not in the history.
+func originLine(ctx context.Context, path string, start, end int) (int, []string, error) {
+	if start == end {
+		return start, nil, nil
+	}
+	if end-start >= knowledge.MaxAnchorLines {
+		return 0, nil, fmt.Errorf("anchor at most %d lines; link to an ADR for larger reasons", knowledge.MaxAnchorLines)
+	}
+	g, rel, err := locate(ctx, path)
+	if err != nil {
+		return 0, nil, err
+	}
+	// One blame for the whole range; the walk past cosmetic commits then
+	// starts from it, sharing what it reads between lines.
+	blamed, err := g.BlameRange(ctx, rel, start, end, trace.BlameOptionsFor(g, ""))
+	if err != nil {
+		return 0, nil, err
+	}
+	for i, b := range blamed {
+		if b.Uncommitted() {
+			return 0, nil, fmt.Errorf("line %d has uncommitted changes; commit them first, or use 'warum add'", start+i)
+		}
+	}
+	type found struct {
+		line int
+		when time.Time
+		sha  string
+	}
+	var origins []found
+	seen := map[string]bool{}
+	memo := &trace.Memo{}
+	for i := range blamed {
+		if len(history.Normalize(blamed[i].Content)) < 4 {
+			continue
+		}
+		tr, err := trace.Run(ctx, g, rel, start+i, trace.Options{First: &blamed[i], Memo: memo})
+		if err != nil {
+			return 0, nil, err
+		}
+		if seen[tr.Commit.SHA] {
+			continue
+		}
+		seen[tr.Commit.SHA] = true
+		origins = append(origins, found{start + i, tr.Commit.AuthorTime, tr.Commit.SHA})
+	}
+	if len(origins) == 0 {
+		return start, nil, nil
+	}
+	sort.SliceStable(origins, func(i, j int) bool { return origins[i].when.Before(origins[j].when) })
+	var others []string
+	for i := len(origins) - 1; i > 0; i-- {
+		others = append(others, origins[i].sha)
+	}
+	return origins[0].line, others, nil
+}
+
+// record anchors a new record to target and saves it.
+func record(ctx context.Context, target, reason string, sources []string, stdout, stderr io.Writer) int {
+	path, start, end, err := parseRange(target)
+	if err != nil {
+		printErr(stderr, "warum:", err)
+		return 2
+	}
+	g, rel, err := locate(ctx, path)
+	if err != nil {
+		printErr(stderr, "warum:", err)
+		return 1
+	}
+	store := &knowledge.Store{Root: g.Root, Git: g}
+	lines, ok := store.Lines(rel)
+	switch {
+	case !ok:
+		_, _ = fmt.Fprintln(stderr, render.Sanitize(fmt.Sprintf("warum: cannot read %s (records anchor to regular files inside the repository)", rel)))
+		return 1
+	case end > len(lines):
+		_, _ = fmt.Fprintln(stderr, render.Sanitize(fmt.Sprintf("warum: %s has only %d lines", rel, len(lines))))
+		return 2
+	case end-start >= knowledge.MaxAnchorLines:
+		_, _ = fmt.Fprintf(stderr, "warum: anchor at most %d lines; link to an ADR for larger reasons\n", knowledge.MaxAnchorLines)
+		return 2
+	}
+	anchor := knowledge.Anchor{Path: rel, Start: start, End: end, Fingerprint: knowledge.Fingerprint(lines[start-1 : end])}
+	if g.IsCleanTracked(ctx, rel) {
+		anchor.Commit = g.Head(ctx)
+	}
+	r := &knowledge.Record{
+		ID:        knowledge.NewID(),
+		Status:    knowledge.StatusConfirmed,
+		Confirmed: time.Now().UTC(),
+		Anchors:   []knowledge.Anchor{anchor},
+		Sources:   sources,
+		Body:      reason,
+	}
+	file, err := store.Save(r)
+	if err != nil {
+		printErr(stderr, "warum:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintln(stdout, render.Sanitize(fmt.Sprintf("Recorded %s for %s:%s. Commit it so everyone sees it.", file, rel, lineSpan(start, end))))
+	_, _ = fmt.Fprintln(stdout)
+	_, _ = fmt.Fprint(stdout, render.SanitizeText(string(knowledge.Format(r))))
+	return 0
+}
+
+func runList(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("warum list", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "print the records as JSON")
+	fs.Usage = func() {
+		_, _ = fmt.Fprintln(stderr, "Usage: warum list [<path prefix>]")
+		fs.PrintDefaults()
+	}
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return usageExit(err)
+	}
+	if len(positional) > 1 {
+		fs.Usage()
+		return 2
+	}
+	dir := "."
+	if len(positional) == 1 {
+		dir = positional[0]
+	}
+	g, prefix, err := locateDir(ctx, dir)
+	if err != nil {
+		printErr(stderr, "warum list:", err)
+		return 1
+	}
+	store := &knowledge.Store{Root: g.Root, Git: g}
+	records, invalid, err := store.Load()
+	if err != nil {
+		printErr(stderr, "warum list:", err)
+		return 1
+	}
+	var rows []listRow
+	for _, m := range knowledge.ResolveAll(ctx, records, store) {
+		p := m.Location.Path
+		if m.Location.State == knowledge.Lost {
+			p = m.Anchor.Path
+		}
+		if prefix != "" && p != prefix && !strings.HasPrefix(p, prefix+"/") {
+			continue
+		}
+		row := listRow{ID: m.Record.ID, State: m.Location.State, Path: p, Start: m.Location.Start, End: m.Location.End, Reason: firstLine(m.Record.Body)}
+		if m.Location.State == knowledge.Lost {
+			row.Start, row.End = m.Anchor.Start, m.Anchor.End
+		}
+		rows = append(rows, row)
+	}
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if rows == nil {
+			rows = []listRow{}
+		}
+		_ = enc.Encode(rows)
+	} else {
+		for _, r := range rows {
+			_, _ = fmt.Fprintln(stdout, render.Sanitize(fmt.Sprintf("%s  %-8s %s:%s  %s", r.ID, r.State, r.Path, lineSpan(r.Start, r.End), truncate(r.Reason, 72))))
+		}
+		if len(rows) == 0 {
+			_, _ = fmt.Fprintln(stdout, "No records yet. Add one with 'warum add' or 'warum confirm'.")
+		}
+	}
+	for _, inv := range invalid {
+		_, _ = fmt.Fprintln(stderr, render.Sanitize(fmt.Sprintf("warum list: ignored %s: %v", inv.File, inv.Err)))
+	}
+	return 0
+}
+
+type listRow struct {
+	ID     string          `json:"id"`
+	State  knowledge.State `json:"state"`
+	Path   string          `json:"path"`
+	Start  int             `json:"start"`
+	End    int             `json:"end"`
+	Reason string          `json:"reason"`
+}
+
+// sourcesOf lists where the story's information came from, as links where
+// the code host is known.
+func sourcesOf(st *story.Story, sess *session) []string {
+	out := []string{commitSource(sess, st.Origin.Commit)}
+	if st.PullRequest != nil && st.PullRequest.URL != "" {
+		out = append(out, st.PullRequest.URL)
+	}
+	for _, is := range st.Issues {
+		if is.Closes && is.URL != "" {
+			out = append(out, is.URL)
+		}
+	}
+	return out
+}
+
+func commitSource(sess *session, sha string) string {
+	if sess.provider != nil {
+		r := sess.provider.Repo()
+		return fmt.Sprintf("https://github.com/%s/%s/commit/%s", r.Owner, r.Name, sha)
+	}
+	return "commit " + sha
+}
+
+// maxQuoteLines bounds the commit message quoted by confirm.
+const maxQuoteLines = 20
+
+// quoteCommit is the default reason for confirm: the origin commit's
+// message, quoted and attributed rather than paraphrased.
+func quoteCommit(st *story.Story) string {
+	msg := st.Origin.Subject
+	if body := history.StripTrailers(st.Origin.Body); body != "" {
+		msg += "\n\n" + body
+	}
+	lines := strings.Split(msg, "\n")
+	shortened := len(lines) > maxQuoteLines
+	if shortened {
+		lines = lines[:maxQuoteLines]
+	}
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString(strings.TrimRight("> "+l, " "))
+		b.WriteString("\n")
+	}
+	if shortened {
+		b.WriteString("> …\n")
+	}
+	fmt.Fprintf(&b, "\nQuoted from commit %s by %s.", st.Origin.Commit[:10], st.Origin.Author)
+	return b.String()
+}
+
+// stdinReader is standard input, set in main; nil in tests unless set.
+var stdinReader io.Reader
+
+func readReason(flagValue string, stdin io.Reader) (string, error) {
+	if flagValue != "-" {
+		return flagValue, nil
+	}
+	if stdin == nil {
+		return "", errors.New("no standard input")
+	}
+	b, err := io.ReadAll(io.LimitReader(stdin, maxReasonBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > maxReasonBytes {
+		return "", fmt.Errorf("the reason is longer than %d KiB; link to a document instead", maxReasonBytes>>10)
+	}
+	return string(b), nil
+}
+
+// maxReasonBytes bounds a reason read from standard input.
+const maxReasonBytes = 64 << 10
+
+// parseRange splits "<path>:<line>" or "<path>:<start>-<end>".
+func parseRange(s string) (string, int, int, error) {
+	i := strings.LastIndex(s, ":")
+	if i <= 0 {
+		return "", 0, 0, fmt.Errorf("expected <path>:<line> or <path>:<start>-<end>, got %q", s)
+	}
+	startStr, endStr, isRange := strings.Cut(s[i+1:], "-")
+	start, err1 := strconv.Atoi(startStr)
+	end, err2 := start, error(nil)
+	if isRange {
+		end, err2 = strconv.Atoi(endStr)
+	}
+	if err1 != nil || err2 != nil || start < 1 || end < start {
+		return "", 0, 0, fmt.Errorf("expected a line or a range like 12-15 after ':' in %q", s)
+	}
+	return s[:i], start, end, nil
+}
+
+func usageExit(err error) int {
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	return 2
+}
+
+func lineSpan(start, end int) string {
+	if start == end {
+		return strconv.Itoa(start)
+	}
+	return fmt.Sprintf("%d-%d", start, end)
+}
+
+func firstLine(s string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), ">#")); l != "" {
+			return l
+		}
+	}
+	return ""
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}

@@ -1,6 +1,6 @@
 # warum: Concept
 
-Status: draft · Last updated: 2026-12-11
+Status: draft · Last updated: 2026-12-11 · Stages 1–2 implemented
 
 ## 1. Problem
 
@@ -97,8 +97,10 @@ A single binary, `warum`, with three faces over one core:
 1. **Blame with intent.** Run `git blame --porcelain -w -C -C -C` for the line, honouring
    `.git-blame-ignore-revs` when present.
 2. **Walk past noise.** If the blamed commit only reformatted, re-indented or moved the
-   line, blame again at its parent and map the line across. Repeat until a commit that
-   changed the line's _meaning_, or a depth limit. This is the step people rarely do by hand.
+   line, find the line's previous version in that commit's diff and blame it in the
+   parent. Repeat until a commit that changed the line's _meaning_, or a depth limit.
+   This is the step people rarely do by hand
+   ([ADR 0006](adr/0006-walk-past-cosmetic-commits-by-explicit-hops.md)).
 3. **Commit → pull request.** Use the forge API (commit → associated PRs), falling back
    to parsing merge and squash subjects (`Merge pull request #123`, `… (#123)`).
 4. **Pull request → discussion.** Collect the PR description, review comments on or near
@@ -134,6 +136,10 @@ Totals are rounded per line item, not per invoice, because the tax authority's r
 implementation does so. Rounding once at the end produced 1-cent mismatches that failed
 audits (#398).
 ```
+
+Records are written and read as described in
+[ADR 0008](adr/0008-record-format-and-anchoring.md). Whether an anchor is current, changed
+or lost is computed on every run, not stored.
 
 ### 5.4 Anchoring (stage 2+, the hard part)
 

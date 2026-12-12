@@ -1,0 +1,306 @@
+// Package story assembles everything known about why a line exists: its
+// origin in history, the pull request, the review discussion and linked
+// issues.
+package story
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Achneoder/warum/internal/forge"
+	"github.com/Achneoder/warum/internal/history"
+	"github.com/Achneoder/warum/internal/knowledge"
+	"github.com/Achneoder/warum/internal/trace"
+)
+
+const (
+	maxThreads = 3
+	maxIssues  = 5
+	// References that cannot be fetched still cost a request each; a
+	// description full of them must not exhaust the rate limit.
+	maxIssueLookups = 10
+	// Review comments within this many lines count as "near" the line.
+	nearLines = 3
+)
+
+// Story is the answer to "why is this line here?". Every part names its
+// source; nothing in it is inferred.
+type Story struct {
+	Path        string `json:"path"`
+	Line        int    `json:"line"`
+	Content     string `json:"content"`
+	Uncommitted bool   `json:"uncommitted,omitempty"`
+	// Incomplete: the walk stopped early (shallow clone, depth limit), so
+	// the origin shown may not be the real one.
+	Incomplete bool `json:"incomplete,omitempty"`
+
+	// Recorded are reasons people confirmed for this line (.warum/).
+	Recorded []Recorded `json:"recorded,omitempty"`
+
+	Origin  *Origin         `json:"origin,omitempty"`
+	Skipped []trace.Skipped `json:"skipped,omitempty"`
+
+	PullRequest *forge.PullRequest `json:"pull_request,omitempty"`
+	Discussion  []Thread           `json:"discussion,omitempty"`
+	Issues      []LinkedIssue      `json:"issues,omitempty"`
+
+	Notes []string `json:"notes,omitempty"`
+}
+
+// Recorded is a confirmed reason anchored to the line.
+type Recorded struct {
+	ID        string          `json:"id"`
+	File      string          `json:"file"`
+	Confirmed time.Time       `json:"confirmed"`
+	State     knowledge.State `json:"state"`
+	Path      string          `json:"path"`
+	Start     int             `json:"start"`
+	End       int             `json:"end"`
+	Reason    string          `json:"reason"`
+	Sources   []string        `json:"sources,omitempty"`
+}
+
+// AddRecorded attaches confirmed reasons found for the line.
+func (s *Story) AddRecorded(matches []knowledge.Match) {
+	for _, m := range matches {
+		s.Recorded = append(s.Recorded, Recorded{
+			ID: m.Record.ID, File: knowledge.Dir + "/" + m.Record.ID + ".md", Confirmed: m.Record.Confirmed,
+			State: m.Location.State, Path: m.Location.Path, Start: m.Location.Start, End: m.Location.End,
+			Reason: m.Record.Body, Sources: m.Record.Sources,
+		})
+	}
+}
+
+// Origin is the commit that gave the line its meaning.
+type Origin struct {
+	Commit  string    `json:"commit"`
+	Subject string    `json:"subject"`
+	Body    string    `json:"body,omitempty"`
+	Author  string    `json:"author"`
+	Date    time.Time `json:"date"`
+	Path    string    `json:"path"` // where the line lived in that commit
+	Line    int       `json:"line"`
+}
+
+// LinkedIssue is an issue referenced by the pull request or commit.
+type LinkedIssue struct {
+	forge.Issue
+	// Closes is set when the reference used a closing keyword ("fixes #12"):
+	// the change was made to resolve this issue.
+	Closes bool `json:"closes,omitempty"`
+}
+
+// Thread is a review conversation relevant to the line.
+type Thread struct {
+	// Match says why the thread is shown: "on this line" when the reviewed
+	// code contains the line, "near this line" when it is a few lines away.
+	Match    string                `json:"match"`
+	Comments []forge.ReviewComment `json:"comments"`
+}
+
+// Build turns a trace into a story. With a nil provider, or when the
+// provider fails, the story holds what git alone knows, plus a note.
+func Build(ctx context.Context, tr *trace.Result, p forge.Provider) *Story {
+	s := &Story{Path: tr.Path, Line: tr.Line, Content: tr.Content, Uncommitted: tr.Uncommitted, Skipped: tr.Skipped}
+	if tr.Uncommitted {
+		s.Notes = append(s.Notes, "This line has uncommitted changes; there is no history to explain it yet.")
+		return s
+	}
+	c := tr.Commit
+	s.Origin = &Origin{Commit: c.SHA, Subject: c.Subject, Body: c.Body, Author: c.Author,
+		Date: c.AuthorTime, Path: tr.Origin.Path, Line: tr.Origin.Line}
+	s.Incomplete = tr.Boundary || tr.DepthExhausted
+	if tr.Boundary {
+		s.Notes = append(s.Notes, "The history is shallow, so the line may be older than shown. Fetch more history (git fetch --deepen=1000) and ask again.")
+	}
+	if tr.DepthExhausted {
+		s.Notes = append(s.Notes, fmt.Sprintf("Stopped after looking past %d cosmetic commits; the shown commit may not be the origin.", len(tr.Skipped)))
+	}
+	if p != nil {
+		s.addForge(ctx, p, c, tr.Origin.Content)
+	}
+	return s
+}
+
+func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commit, originContent string) {
+	prs, err := p.PullRequestsForCommit(ctx, c.SHA)
+	if err != nil {
+		s.Notes = append(s.Notes, "Could not look up pull requests: "+err.Error())
+		return
+	}
+	pr := pickPullRequest(prs)
+	if pr != nil {
+		// Which pull request merged a commit is cached for long; its title
+		// and description are not, so fetch them as they read now.
+		if fresh, err := p.PullRequest(ctx, pr.Number); err == nil {
+			pr = fresh
+		}
+	}
+	if pr == nil {
+		if n, ok := forge.PullNumberFromSubject(c.Subject); ok {
+			if got, err := p.PullRequest(ctx, n); err == nil {
+				pr = got
+			} else if !errors.Is(err, forge.ErrNotFound) {
+				s.Notes = append(s.Notes, "Could not fetch pull request: "+err.Error())
+			}
+		}
+	}
+
+	refText := c.Message()
+	if pr == nil {
+		s.Notes = append(s.Notes, fmt.Sprintf("No pull request found for %s; it was probably pushed directly.", c.SHA[:10]))
+	} else {
+		s.PullRequest = pr
+		refText = pr.Title + "\n" + pr.Body + "\n" + refText
+		comments, err := p.ReviewComments(ctx, pr.Number)
+		if err != nil {
+			s.Notes = append(s.Notes, "Could not fetch review comments: "+err.Error())
+		}
+		// The review saw the line as the pull request left it, at its
+		// place then; it may have been reformatted or moved since.
+		s.Discussion = relevantThreads(comments, []place{
+			{path: s.Origin.Path, line: s.Origin.Line, content: originContent},
+			{path: s.Path, content: s.Content},
+		})
+	}
+	s.addIssues(ctx, p, refText)
+}
+
+func (s *Story) addIssues(ctx context.Context, p forge.Provider, text string) {
+	// FindRefs only returns references into the provider's own repository.
+	refs := forge.FindRefs(text, p.Repo())
+	sort.SliceStable(refs, func(i, j int) bool { return refs[i].Closing && !refs[j].Closing })
+	lookups := 0
+	for _, ref := range refs {
+		if len(s.Issues) == maxIssues || lookups == maxIssueLookups {
+			break
+		}
+		if s.PullRequest != nil && ref.Number == s.PullRequest.Number {
+			continue
+		}
+		lookups++
+		is, err := p.Issue(ctx, ref.Number)
+		if errors.Is(err, forge.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			// Rate limits and outages affect every further lookup too.
+			s.Notes = append(s.Notes, fmt.Sprintf("Could not fetch #%d: %v", ref.Number, err))
+			return
+		}
+		s.Issues = append(s.Issues, LinkedIssue{Issue: *is, Closes: ref.Closing})
+	}
+}
+
+// pickPullRequest prefers the pull request that actually merged the commit.
+func pickPullRequest(prs []forge.PullRequest) *forge.PullRequest {
+	for i := range prs {
+		if prs[i].MergedAt != nil {
+			return &prs[i]
+		}
+	}
+	if len(prs) > 0 {
+		return &prs[0]
+	}
+	return nil
+}
+
+// place is where a line was and how it read there; line is 0 when the
+// position says nothing about the review.
+type place struct {
+	path    string
+	line    int
+	content string
+}
+
+// relevantThreads selects review threads about the line: comments on a
+// file the line lived in whose reviewed code contains the line, or which
+// sit a few lines from where it was.
+func relevantThreads(comments []forge.ReviewComment, places []place) []Thread {
+	type scored struct {
+		thread Thread
+		score  int
+		first  time.Time
+	}
+	roots := map[int64]*scored{}
+	var order []int64
+	for _, c := range comments {
+		if c.InReplyTo != 0 {
+			continue
+		}
+		score, match := rate(c, places)
+		if score == 0 {
+			continue
+		}
+		roots[c.ID] = &scored{thread: Thread{Match: match, Comments: []forge.ReviewComment{c}}, score: score, first: c.CreatedAt}
+		order = append(order, c.ID)
+	}
+	for _, c := range comments {
+		if r, ok := roots[c.InReplyTo]; ok && c.InReplyTo != 0 {
+			r.thread.Comments = append(r.thread.Comments, c)
+		}
+	}
+	list := make([]*scored, 0, len(order))
+	for _, id := range order {
+		r := roots[id]
+		sort.SliceStable(r.thread.Comments, func(i, j int) bool {
+			return r.thread.Comments[i].CreatedAt.Before(r.thread.Comments[j].CreatedAt)
+		})
+		list = append(list, r)
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].score != list[j].score {
+			return list[i].score > list[j].score
+		}
+		return list[i].first.Before(list[j].first)
+	})
+	var out []Thread
+	for i := 0; i < len(list) && i < maxThreads; i++ {
+		out = append(out, list[i].thread)
+	}
+	return out
+}
+
+func rate(c forge.ReviewComment, places []place) (int, string) {
+	best, match := 0, ""
+	for _, pl := range places {
+		if pl.path == "" || c.Path != pl.path {
+			continue
+		}
+		if n := history.Normalize(pl.content); len(n) >= 4 && hunkContains(c.DiffHunk, n) {
+			return 2, "on this line"
+		}
+		for _, l := range []int{c.Line, c.OriginalLine} {
+			if pl.line > 0 && l > 0 && abs(l-pl.line) <= nearLines {
+				best, match = 1, "near this line"
+			}
+		}
+	}
+	return best, match
+}
+
+// hunkContains reports whether a diff hunk shows a line equal to the
+// normalised text n. Removed lines count too: the comment may predate the
+// line's final form.
+func hunkContains(hunk, n string) bool {
+	for _, l := range strings.Split(hunk, "\n") {
+		if l == "" || strings.HasPrefix(l, "@@") {
+			continue
+		}
+		if history.Normalize(l[1:]) == n {
+			return true
+		}
+	}
+	return false
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}

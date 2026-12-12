@@ -1,0 +1,245 @@
+package story
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Achneoder/warum/internal/forge"
+	"github.com/Achneoder/warum/internal/history"
+	"github.com/Achneoder/warum/internal/trace"
+)
+
+const sha = "0123456789abcdef0123456789abcdef01234567"
+
+type fakeProvider struct {
+	repo     forge.Repo
+	prs      []forge.PullRequest
+	prsErr   error
+	pulls    map[int]*forge.PullRequest
+	comments []forge.ReviewComment
+	issues   map[int]*forge.Issue
+	issueErr error
+	asked    []int
+}
+
+func (f *fakeProvider) Repo() forge.Repo { return f.repo }
+func (f *fakeProvider) PullRequestsForCommit(context.Context, string) ([]forge.PullRequest, error) {
+	return f.prs, f.prsErr
+}
+func (f *fakeProvider) PullRequest(_ context.Context, n int) (*forge.PullRequest, error) {
+	if p, ok := f.pulls[n]; ok {
+		return p, nil
+	}
+	return nil, forge.ErrNotFound
+}
+func (f *fakeProvider) ReviewComments(context.Context, int) ([]forge.ReviewComment, error) {
+	return f.comments, nil
+}
+func (f *fakeProvider) Issue(_ context.Context, n int) (*forge.Issue, error) {
+	f.asked = append(f.asked, n)
+	if f.issueErr != nil {
+		return nil, f.issueErr
+	}
+	if is, ok := f.issues[n]; ok {
+		return is, nil
+	}
+	return nil, forge.ErrNotFound
+}
+
+func traced(subject, body string) *trace.Result {
+	return &trace.Result{
+		Path: "src/billing.ts", Line: 42, Content: "  return round(total, 'line');",
+		Origin: &history.BlameLine{Commit: sha, Path: "src/billing.ts", Line: 40},
+		Commit: &history.Commit{SHA: sha, Subject: subject, Body: body, Author: "Ada", AuthorTime: time.Unix(0, 0)},
+	}
+}
+
+var shop = forge.Repo{Host: "github.com", Owner: "acme", Name: "shop"}
+
+func TestBuildCollectsPullRequestDiscussionAndResolvedIssues(t *testing.T) {
+	merged := time.Unix(100, 0)
+	p := &fakeProvider{
+		repo: shop,
+		prs: []forge.PullRequest{
+			{Number: 1, Title: "unmerged attempt"},
+			{Number: 412, Title: "Round per line item", Body: "Fixes #398. See also #12 and #412.", MergedAt: &merged},
+		},
+		comments: []forge.ReviewComment{
+			{ID: 1, Path: "src/billing.ts", OriginalLine: 90, DiffHunk: "@@ -1 +1 @@\n+  return round(total, \"line\")", Body: "why per line?", CreatedAt: time.Unix(1, 0)},
+			{ID: 2, InReplyTo: 1, Path: "src/billing.ts", Body: "tax authority does it this way", CreatedAt: time.Unix(2, 0)},
+			{ID: 3, Path: "src/other.ts", Line: 40, Body: "unrelated file", CreatedAt: time.Unix(3, 0)},
+			{ID: 4, Path: "src/billing.ts", Line: 41, Body: "nit nearby", CreatedAt: time.Unix(4, 0)},
+			{ID: 5, Path: "src/billing.ts", Line: 200, Body: "far away", CreatedAt: time.Unix(5, 0)},
+		},
+		issues: map[int]*forge.Issue{
+			398: {Number: 398, Title: "Totals off by a cent"},
+			12:  {Number: 12, Title: "Billing epic"},
+		},
+	}
+	s := Build(context.Background(), traced("fix: rounding", ""), p)
+
+	if s.PullRequest == nil || s.PullRequest.Number != 412 {
+		t.Fatalf("pull request = %+v; the merged one must win", s.PullRequest)
+	}
+	if len(s.Discussion) != 2 {
+		t.Fatalf("discussion = %+v", s.Discussion)
+	}
+	first := s.Discussion[0]
+	if first.Match != "on this line" || len(first.Comments) != 2 || first.Comments[1].Body != "tax authority does it this way" {
+		t.Errorf("first thread = %+v; the thread quoting the line, with its reply, must come first", first)
+	}
+	if s.Discussion[1].Match != "near this line" {
+		t.Errorf("second thread = %+v", s.Discussion[1])
+	}
+	if len(s.Issues) != 2 || s.Issues[0].Number != 398 || !s.Issues[0].Closes || s.Issues[1].Closes {
+		t.Errorf("issues = %+v; the resolved issue first, then mentions", s.Issues)
+	}
+	for _, n := range p.asked {
+		if n == 412 {
+			t.Error("the pull request itself was fetched again as an issue")
+		}
+	}
+}
+
+func TestBuildNeverFetchesReferencesIntoOtherRepositories(t *testing.T) {
+	p := &fakeProvider{
+		repo:   shop,
+		prs:    []forge.PullRequest{{Number: 9, Body: "Fixes evil/repo#1 and https://github.com/other/shop/issues/2, relates to acme/shop#3"}},
+		issues: map[int]*forge.Issue{1: {Number: 1}, 2: {Number: 2}, 3: {Number: 3}},
+	}
+	s := Build(context.Background(), traced("x", ""), p)
+	if len(p.asked) != 1 || p.asked[0] != 3 || len(s.Issues) != 1 {
+		t.Errorf("fetched %v, issues %+v; only acme/shop#3 belongs to this repository", p.asked, s.Issues)
+	}
+}
+
+func TestBuildFallsBackToTheSquashSubjectAndCommitMessage(t *testing.T) {
+	p := &fakeProvider{
+		repo:   shop,
+		pulls:  map[int]*forge.PullRequest{77: {Number: 77, Title: "from subject"}},
+		issues: map[int]*forge.Issue{5: {Number: 5, Title: "from body"}},
+	}
+	s := Build(context.Background(), traced("fix: thing (#77)", "Closes #5"), p)
+	if s.PullRequest == nil || s.PullRequest.Number != 77 {
+		t.Errorf("pull request = %+v", s.PullRequest)
+	}
+	if len(s.Issues) != 1 || !s.Issues[0].Closes {
+		t.Errorf("issues = %+v", s.Issues)
+	}
+}
+
+func TestBuildSaysSoWhenThereIsNoPullRequest(t *testing.T) {
+	s := Build(context.Background(), traced("direct push", ""), &fakeProvider{repo: shop})
+	if s.PullRequest != nil || !hasNote(s, "No pull request found") {
+		t.Errorf("story = %+v", s)
+	}
+}
+
+func TestBuildDegradesToGitOnlyWhenTheHostFails(t *testing.T) {
+	p := &fakeProvider{repo: shop, prsErr: errors.New("GitHub unreachable: timeout")}
+	s := Build(context.Background(), traced("fix", "Fixes #1"), p)
+	if s.Origin == nil || s.Origin.Subject != "fix" {
+		t.Errorf("origin lost: %+v", s.Origin)
+	}
+	if !hasNote(s, "GitHub unreachable") || len(p.asked) != 0 {
+		t.Errorf("notes = %v, asked = %v", s.Notes, p.asked)
+	}
+}
+
+func TestBuildWithoutProviderUsesGitOnly(t *testing.T) {
+	s := Build(context.Background(), traced("fix", ""), nil)
+	if s.Origin == nil || s.PullRequest != nil || len(s.Notes) != 0 {
+		t.Errorf("story = %+v", s)
+	}
+}
+
+func TestBuildExplainsUncommittedAndShallowResults(t *testing.T) {
+	s := Build(context.Background(), &trace.Result{Path: "a", Line: 1, Uncommitted: true}, &fakeProvider{repo: shop})
+	if s.Origin != nil || !hasNote(s, "uncommitted") {
+		t.Errorf("uncommitted story = %+v", s)
+	}
+	tr := traced("x", "")
+	tr.Boundary = true
+	if s := Build(context.Background(), tr, nil); !hasNote(s, "shallow") {
+		t.Errorf("shallow story notes = %v", s.Notes)
+	}
+}
+
+func TestBuildCapsLinkedIssues(t *testing.T) {
+	var refs []string
+	issues := map[int]*forge.Issue{}
+	for n := 1; n <= 20; n++ {
+		refs = append(refs, "#"+strconv.Itoa(n))
+		issues[n] = &forge.Issue{Number: n}
+	}
+	p := &fakeProvider{repo: shop, prs: []forge.PullRequest{{Number: 100, Body: strings.Join(refs, " ")}}, issues: issues}
+	s := Build(context.Background(), traced("x", ""), p)
+	if len(s.Issues) != maxIssues || len(p.asked) != maxIssues {
+		t.Errorf("issues %d, requests %d", len(s.Issues), len(p.asked))
+	}
+}
+
+func hasNote(s *Story, substr string) bool {
+	for _, n := range s.Notes {
+		if strings.Contains(n, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestBuildBoundsLookupsOfReferencesThatDoNotExist(t *testing.T) {
+	var refs []string
+	for n := 1; n <= 50; n++ {
+		refs = append(refs, "#"+strconv.Itoa(n))
+	}
+	p := &fakeProvider{repo: shop, prs: []forge.PullRequest{{Number: 100, Body: strings.Join(refs, " ")}}}
+	Build(context.Background(), traced("x", ""), p)
+	if len(p.asked) != maxIssueLookups {
+		t.Errorf("requests %d, want %d", len(p.asked), maxIssueLookups)
+	}
+}
+
+func TestBuildStopsLookingUpIssuesWhenTheHostFails(t *testing.T) {
+	p := &fakeProvider{repo: shop, prs: []forge.PullRequest{{Number: 100, Body: "#1 #2 #3 #4"}}, issueErr: errors.New("rate limited")}
+	s := Build(context.Background(), traced("x", ""), p)
+	if len(p.asked) != 1 || !hasNote(s, "rate limited") {
+		t.Errorf("requests %v, notes %v", p.asked, s.Notes)
+	}
+}
+
+func TestBuildShowsThePullRequestAsItReadsNow(t *testing.T) {
+	merged := time.Unix(100, 0)
+	p := &fakeProvider{
+		repo:  shop,
+		prs:   []forge.PullRequest{{Number: 7, Title: "WIP", MergedAt: &merged}},
+		pulls: map[int]*forge.PullRequest{7: {Number: 7, Title: "Round per line item", MergedAt: &merged}},
+	}
+	s := Build(context.Background(), traced("x", ""), p)
+	if s.PullRequest == nil || s.PullRequest.Title != "Round per line item" {
+		t.Errorf("pull request = %+v", s.PullRequest)
+	}
+}
+
+func TestBuildMatchesReviewsOnTheLineAsThePullRequestLeftIt(t *testing.T) {
+	// The line was moved and adapted after the pull request; the review
+	// quoted it in its original form at its original place.
+	tr := traced("x", "")
+	tr.Path, tr.Content = "src/invoice.ts", "  return roundLine(total);"
+	tr.Origin.Content = `  return round(total, "line")`
+	p := &fakeProvider{
+		repo: shop,
+		prs:  []forge.PullRequest{{Number: 7}},
+		comments: []forge.ReviewComment{
+			{ID: 1, Path: "src/billing.ts", OriginalLine: 90, DiffHunk: "@@ -1 +1 @@\n+  return round(total, \"line\")", Body: "why per line?"},
+		},
+	}
+	s := Build(context.Background(), tr, p)
+	if len(s.Discussion) != 1 || s.Discussion[0].Match != "on this line" {
+		t.Errorf("discussion = %+v", s.Discussion)
+	}
+}
