@@ -143,6 +143,14 @@ func Text(w io.Writer, s *story.Story, opt Options) error {
 		p.line(indent+"%-6s %s (%s %s)", refOf(is.Ref, is.Number), is.Title, kind(is), is.State)
 	}
 
+	if len(s.Tickets) > 0 {
+		p.blank()
+		p.line("Tickets, recognised by your tracker links")
+		for _, t := range s.Tickets {
+			p.line(indent+"%-10s %s", t.ID, t.URL)
+		}
+	}
+
 	if len(s.Notes) > 0 {
 		p.blank()
 		for _, n := range s.Notes {

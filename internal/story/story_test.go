@@ -11,6 +11,7 @@ import (
 	"github.com/Achneoder/warum/internal/forge"
 	"github.com/Achneoder/warum/internal/history"
 	"github.com/Achneoder/warum/internal/trace"
+	"github.com/Achneoder/warum/internal/tracker"
 )
 
 const sha = "0123456789abcdef0123456789abcdef01234567"
@@ -276,5 +277,27 @@ func TestBuildTellsMergeRequestsFromIssuesWhereTheHostDoes(t *testing.T) {
 	if len(s.Issues) != 2 || s.Issues[0].Title != "Totals are off" || !s.Issues[0].Closes ||
 		s.Issues[1].Title != "Earlier" || !s.Issues[1].IsPullRequest || s.Issues[1].State != "closed" {
 		t.Errorf("issues = %+v", s.Issues)
+	}
+}
+
+func TestTicketsAreFoundInThePullRequestAndTheCommit(t *testing.T) {
+	links, errs := tracker.ParseAll([]string{`PAY-\d+ https://acme.atlassian.net/browse/{id}`})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	s := &Story{Origin: &Origin{Subject: "fix: rounding", Body: "Also PAY-2."},
+		PullRequest: &forge.PullRequest{Title: "Round per line (PAY-1)", Body: "Closes PAY-3"}}
+	s.AddTickets(links)
+	var ids []string
+	for _, it := range s.Tickets {
+		ids = append(ids, it.ID)
+	}
+	if strings.Join(ids, " ") != "PAY-1 PAY-3 PAY-2" {
+		t.Errorf("tickets = %v", ids)
+	}
+	none := &Story{}
+	none.AddTickets(links)
+	if none.Tickets != nil {
+		t.Error("tickets without a commit")
 	}
 }

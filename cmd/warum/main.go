@@ -23,6 +23,7 @@ import (
 	"github.com/Achneoder/warum/internal/render"
 	"github.com/Achneoder/warum/internal/story"
 	"github.com/Achneoder/warum/internal/trace"
+	"github.com/Achneoder/warum/internal/tracker"
 )
 
 // version is set at build time (-ldflags "-X main.version=...").
@@ -187,6 +188,9 @@ func explain(ctx context.Context, path string, line int, opt options) (*story.St
 		sess.provider, notes = newProvider(ctx, g, opt.noCache)
 	}
 	st := story.Build(ctx, tr, sess.provider)
+	links, linkNotes := trackerLinks(ctx, g)
+	st.AddTickets(links)
+	notes = append(notes, linkNotes...)
 	if opt.rev == "" {
 		// Records describe the code as it is now; they say nothing about
 		// an older revision.
@@ -196,6 +200,32 @@ func explain(ctx context.Context, path string, line int, opt options) (*story.St
 	}
 	st.Notes = append(notes, st.Notes...)
 	return st, sess, nil
+}
+
+// trackerLinks reads the team's tracker links (tracker.File) and the
+// user's (git config warum.link). Links only point somewhere and are never
+// fetched, so a repository's own configuration may name them.
+func trackerLinks(ctx context.Context, g *history.Git) ([]tracker.Link, []string) {
+	var notes []string
+	lines, err := (&knowledge.Store{Root: g.Root, Git: g}).Links()
+	if err != nil {
+		notes = append(notes, fmt.Sprintf("Ignored %s: %v", tracker.File, err))
+	}
+	links, errs := tracker.ParseAll(lines)
+	for _, e := range errs {
+		notes = append(notes, fmt.Sprintf("Ignored %s %v", tracker.File, e))
+	}
+	own, errs := tracker.ParseAll(g.ConfigAll(ctx, "warum.link"))
+	for _, e := range errs {
+		notes = append(notes, fmt.Sprintf("Ignored git config warum.link (value %v)", strings.TrimPrefix(e.Error(), "line ")))
+	}
+	all := append(append([]tracker.Link(nil), own...), links...)
+	if len(all) > tracker.MaxLinks {
+		notes = append(notes, fmt.Sprintf("Using the first %d tracker links (git config warum.link first, then %s); %d more are ignored.",
+			tracker.MaxLinks, tracker.File, len(all)-tracker.MaxLinks))
+		all = all[:tracker.MaxLinks]
+	}
+	return all, notes
 }
 
 // recordsAt finds the confirmed reasons anchored to rel:line.

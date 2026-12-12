@@ -43,6 +43,7 @@ an accepted ADR silently: propose a new ADR that supersedes it.
 - `internal/guard`: `warum check`, records at a base against a change
 - `internal/mcp`: minimal MCP server (stdio JSON-RPC) for agent tools
 - `internal/story`: assembles the answer
+- `internal/tracker`: links references to items in trackers outside the code host
 - `internal/render`: text and JSON output
 - `internal/cache`: per-user cache of API responses
 - `internal/gittest`: helpers that build throwaway repositories in tests
