@@ -1,0 +1,151 @@
+package knowledge
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestFollowMapsAnAnchorIntoAnEditedBuffer(t *testing.T) {
+	saved := []string{
+		"package tax",                // 1
+		"",                           // 2
+		"func total(items []Item) {", // 3
+		"\tsum := 0",                 // 4
+		"\t// rounded per item",      // 5  anchored
+		"\tsum += round(item)",       // 6  anchored
+		"\treturn sum",               // 7
+		"}",                          // 8
+	}
+	anchored := Location{State: Current, Path: "tax.go", Start: 5, End: 6}
+	fp := Fingerprint(saved[4:6])
+
+	edit := func(f func(l []string) []string) []string {
+		return f(append([]string(nil), saved...))
+	}
+	tests := []struct {
+		name   string
+		loc    Location
+		edited []string
+		want   Location
+	}{
+		{
+			name:   "an unchanged buffer keeps the place",
+			loc:    anchored,
+			edited: saved,
+			want:   anchored,
+		},
+		{
+			name:   "lines inserted above shift the place",
+			loc:    anchored,
+			edited: edit(func(l []string) []string { return append(l[:2], append([]string{"// a", "// b"}, l[2:]...)...) }),
+			want:   Location{State: Current, Path: "tax.go", Start: 7, End: 8},
+		},
+		{
+			name:   "an edit below leaves the place alone",
+			loc:    anchored,
+			edited: edit(func(l []string) []string { l[6] = "\treturn sum * 2"; return l }),
+			want:   anchored,
+		},
+		{
+			name:   "an edit of an anchored line is reported as changed",
+			loc:    anchored,
+			edited: edit(func(l []string) []string { l[5] = "\tsum += item"; return l }),
+			want:   Location{State: Changed, Path: "tax.go", Start: 5, End: 6},
+		},
+		{
+			name:   "reformatting anchored lines does not count as an edit",
+			loc:    anchored,
+			edited: edit(func(l []string) []string { l[5] = "    sum += round( item )"; return l }),
+			want:   anchored,
+		},
+		{
+			name:   "deleting the anchored lines reports them lost where they were",
+			loc:    anchored,
+			edited: edit(func(l []string) []string { return append(l[:4], l[6:]...) }),
+			want:   Location{State: Lost, Path: "tax.go", Start: 5, End: 4},
+		},
+		{
+			name:   "deleting one of the anchored lines is an edit of the rest",
+			loc:    anchored,
+			edited: edit(func(l []string) []string { return append(l[:5], l[6:]...) }),
+			want:   Location{State: Changed, Path: "tax.go", Start: 5, End: 5},
+		},
+		{
+			name: "edits on both sides find the untouched lines again",
+			loc:  anchored,
+			edited: edit(func(l []string) []string {
+				l[3] = "\tsum := 0.0"
+				l[6] = "\treturn sum, nil"
+				return l
+			}),
+			want: anchored,
+		},
+		{
+			name: "a block moved within the edited region is found at its new place",
+			loc:  anchored,
+			edited: edit(func(l []string) []string {
+				return []string{l[0], l[1], l[2], l[3], l[6], "\t// later", l[4], l[5], l[7]}
+			}),
+			want: Location{State: Current, Path: "tax.go", Start: 7, End: 8},
+		},
+		{
+			name:   "a reason already stale stays stale when the buffer does not touch it",
+			loc:    Location{State: Changed, Path: "tax.go", Start: 5, End: 6},
+			edited: edit(func(l []string) []string { return append([]string{"// header"}, l...) }),
+			want:   Location{State: Changed, Path: "tax.go", Start: 6, End: 7},
+		},
+		{
+			name:   "a stale reason is not declared current by its old fingerprint",
+			loc:    Location{State: Changed, Path: "tax.go", Start: 5, End: 6},
+			edited: edit(func(l []string) []string { l[4] = "\t// rounded per item!"; return l }),
+			want:   Location{State: Changed, Path: "tax.go", Start: 5, End: 6},
+		},
+		{
+			name:   "a lost location stays lost",
+			loc:    Location{State: Lost},
+			edited: saved,
+			want:   Location{State: Lost},
+		},
+		{
+			name:   "a location outside the saved file is left alone",
+			loc:    Location{State: Current, Path: "tax.go", Start: 8, End: 9},
+			edited: saved[:3],
+			want:   Location{State: Current, Path: "tax.go", Start: 8, End: 9},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Follow(saved, tc.edited, tc.loc, fp); got != tc.want {
+				t.Errorf("Follow = %+v, want %+v\nedited:\n%s", got, tc.want, strings.Join(tc.edited, "\n"))
+			}
+		})
+	}
+}
+
+func TestFollowDoesNotLetAnUntouchedCopyHideAnEdit(t *testing.T) {
+	saved := []string{"a", "guard()", "b", "c", "guard()", "d"}
+	fp := Fingerprint([]string{"guard()"})
+	edited := []string{"a", "b", "c", "guard()", "d"} // the first guard() deleted
+
+	got := Follow(saved, edited, Location{State: Current, Path: "f", Start: 2, End: 2}, fp)
+	if got.State != Lost || got.Start != 2 {
+		t.Errorf("deleting the anchored copy: got %+v, want lost at line 2", got)
+	}
+	// The other copy is not anchored and shifts like any line.
+	got = Follow(saved, edited, Location{State: Current, Path: "f", Start: 5, End: 5}, fp)
+	if got != (Location{State: Current, Path: "f", Start: 4, End: 4}) {
+		t.Errorf("the untouched copy: got %+v, want current at line 4", got)
+	}
+}
+
+func TestFollowKeepsAnAnchorCurrentWhenACopyIsPastedNextToIt(t *testing.T) {
+	saved := []string{"x", "keep()", "y"}
+	fp := Fingerprint([]string{"keep()"})
+	edited := []string{"x2", "keep()", "y2", "keep()", "y"} // edits around it, a copy pasted below
+
+	// Either copy may be taken for the anchored line: both are unchanged.
+	got := Follow(saved, edited, Location{State: Current, Path: "f", Start: 2, End: 2}, fp)
+	if got.State != Current || edited[got.Start-1] != "keep()" || got.End != got.Start {
+		t.Errorf("got %+v, want current at a copy of the line", got)
+	}
+}
