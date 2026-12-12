@@ -7,6 +7,12 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+### Changed
+
+- A line's story is told from the pull request its commit was reviewed in: the one the
+  commit names ("(#12)"), else the first one merged with it, no longer a later release
+  or integration pull request that also contains it.
+
 ## [0.1.0] - 2026-12-12
 
 The first release.

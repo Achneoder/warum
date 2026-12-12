@@ -127,25 +127,29 @@ func Build(ctx context.Context, tr *trace.Result, p forge.Provider) *Story {
 }
 
 func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commit, originContent string) {
-	prs, err := p.PullRequestsForCommit(ctx, c.SHA)
-	if err != nil {
-		s.Notes = append(s.Notes, "Could not look up pull requests: "+err.Error())
-		return
-	}
-	pr := pickPullRequest(prs)
-	if pr != nil {
-		// Which pull request merged a commit is cached for long; its title
-		// and description are not, so fetch them as they read now.
-		if fresh, err := p.PullRequest(ctx, pr.Number); err == nil {
-			pr = fresh
+	// A commit that names its pull request (a squash merge's "(#12)", a
+	// merge commit) was made by it: that is where it was reviewed, even if
+	// a later release or integration pull request also contains it.
+	var pr *forge.PullRequest
+	if n, ok := p.PullNumberFromCommit(c.Subject, c.Message()); ok {
+		if got, err := p.PullRequest(ctx, n); err == nil {
+			pr = got
+		} else if !errors.Is(err, forge.ErrNotFound) {
+			s.Notes = append(s.Notes, "Could not fetch pull request: "+err.Error())
 		}
 	}
 	if pr == nil {
-		if n, ok := p.PullNumberFromCommit(c.Subject, c.Message()); ok {
-			if got, err := p.PullRequest(ctx, n); err == nil {
-				pr = got
-			} else if !errors.Is(err, forge.ErrNotFound) {
-				s.Notes = append(s.Notes, "Could not fetch pull request: "+err.Error())
+		prs, err := p.PullRequestsForCommit(ctx, c.SHA)
+		if err != nil {
+			s.Notes = append(s.Notes, "Could not look up pull requests: "+err.Error())
+			return
+		}
+		pr = pickPullRequest(prs)
+		if pr != nil {
+			// Which pull request merged a commit is cached for long; its
+			// title and description are not, so fetch them as they read now.
+			if fresh, err := p.PullRequest(ctx, pr.Number); err == nil {
+				pr = fresh
 			}
 		}
 	}
@@ -220,12 +224,20 @@ func refName(ref forge.Ref) string {
 	return fmt.Sprintf("#%d", ref.Number)
 }
 
-// pickPullRequest prefers the pull request that actually merged the commit.
+// pickPullRequest picks, among the pull requests that contain a commit,
+// the one it was reviewed in.
 func pickPullRequest(prs []forge.PullRequest) *forge.PullRequest {
+	// The first pull request merged with the commit brought it in and was
+	// reviewed for it; release and integration pull requests that carry it
+	// further are merged later.
+	var first *forge.PullRequest
 	for i := range prs {
-		if prs[i].MergedAt != nil {
-			return &prs[i]
+		if m := prs[i].MergedAt; m != nil && (first == nil || m.Before(*first.MergedAt)) {
+			first = &prs[i]
 		}
+	}
+	if first != nil {
+		return first
 	}
 	if len(prs) > 0 {
 		return &prs[0]
