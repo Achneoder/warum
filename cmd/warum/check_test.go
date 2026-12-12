@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"regexp"
 	"strings"
 	"testing"
@@ -183,6 +184,9 @@ func TestKeepRefusesLinesInAnotherRepository(t *testing.T) {
 }
 
 func TestKeepSanitizesErrorsFromRecords(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file names cannot hold control characters")
+	}
 	r, id := recordedRepo(t)
 	// A record whose anchor path carries terminal escapes, and whose code
 	// is gone, so keep cannot re-anchor and reports the path.
