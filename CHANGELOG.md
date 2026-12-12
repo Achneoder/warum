@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to `warum` are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Until 1.0, the record format in `.warum/` and
+the JSON output may still change in minor versions; such changes are listed here.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-12
+
+The first release.
+
+### Added
+
+- `warum <path>:<line>` tells the story of a line: the commit that gave it its meaning,
+  past commits that only reformatted, rewrapped or moved it, the pull request that merged
+  it, the review discussion on that line and the issues it names. `--json` for tools.
+- Reasons confirmed by people, stored as Markdown files in `.warum/` and anchored to
+  lines that are followed through reformatting, insertions and renames: `warum add`,
+  `warum confirm`, `warum list`, `warum keep`.
+- `warum check` reports changes to code that has a recorded reason, for hooks and CI.
+- `warum lsp` shows recorded reasons in editors and warns before an edit changes such
+  code; a minimal VS Code extension is attached to the release.
+- `warum mcp` offers read-only tools to AI agents over the Model Context Protocol.
+- `warum harvest` keeps answers given in review discussions as reasons, following lines
+  the pull request changed in answer to what it made of them.
+- Code hosts: GitHub, GitLab (also self-hosted), Gitea and Forgejo (also self-hosted)
+  and Bitbucket Cloud. Credentials are sent only to their own host.
+
+[Unreleased]: https://github.com/Achneoder/warum/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Achneoder/warum/releases/tag/v0.1.0

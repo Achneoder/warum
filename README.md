@@ -48,6 +48,19 @@ answers from git history alone.
 
 ## Install
 
+Download the archive for your platform from the
+[latest release](https://github.com/Achneoder/warum/releases/latest), unpack it and put
+`warum` (`warum.exe` on Windows) on your `PATH`. To check that it was built by this
+repository's release workflow from a tagged commit:
+
+```sh
+gh attestation verify warum_0.1.0_linux_amd64.tar.gz --repo Achneoder/warum
+```
+
+`SHA256SUMS` in the release lists the checksum of every file
+([ADR 0018](docs/adr/0018-release-binaries-with-provenance.md)). With Go 1.24 or newer
+you can also build it yourself:
+
 ```sh
 go install github.com/Achneoder/warum/cmd/warum@latest
 ```
@@ -87,6 +100,8 @@ warum confirm <path>:<line>[-<end>]          record what the history says about 
 warum list [<path>]                         show all records and whether their code is still there
 warum check [--staged] [<base>]             report changes to code that has a recorded reason
 warum keep <id> [<path>:<line>[-<end>]]     the reason still holds: anchor it to the code as it is now
+warum harvest <pull request> [<n>...]       keep what review discussions explained
+warum lsp                                   show reasons in editors (Language Server Protocol, stdio)
 warum mcp                                   serve read-only tools to AI agents (MCP, stdio)
 ```
 
@@ -211,8 +226,11 @@ the recorded reason when you hover over anchored code, mark that code with a hin
 warn as soon as an unsaved edit changes or removes it, with what to do about it. Lines
 without a recorded reason stay quiet.
 
-**VS Code:** build and install the extension in [`editors/vscode`](editors/vscode). It
-starts `warum lsp` and does not run in untrusted workspaces.
+**VS Code:** install `warum-<version>.vsix` from the
+[release](https://github.com/Achneoder/warum/releases/latest) with
+`code --install-extension warum-0.1.0.vsix`, or build it from
+[`editors/vscode`](editors/vscode). It starts `warum lsp` and does not run in untrusted
+workspaces.
 
 **Neovim** (0.11 or later), in your configuration:
 
@@ -255,11 +273,11 @@ Other MCP clients take the same command in their configuration:
 
 ## Status
 
-**Stages 1–5 of the [roadmap](docs/concept.md#7-roadmap):** archaeology on GitHub
-repositories, confirmed reasons stored in the repository, read-only tools for AI agents,
-a check for hooks and CI before anchored code is changed, and reasons in the editor.
-**Stage 6, in progress:** reasons harvested from review discussions, GitLab, Gitea and
-Forgejo (including self-hosted instances), and Bitbucket Cloud.
+**[v0.1.0](CHANGELOG.md)**, the first release: archaeology, confirmed reasons stored in
+the repository, read-only tools for AI agents, a check for hooks and CI, reasons in the
+editor, and reasons harvested from review discussions, on GitHub, GitLab, Gitea,
+Forgejo and Bitbucket Cloud. Until 1.0, the record format and the JSON output may still
+change; the [changelog](CHANGELOG.md) says when.
 
 - [Concept](docs/concept.md): problem, goals, non-goals, architecture, roadmap
 - [Architecture decisions](docs/adr/)
