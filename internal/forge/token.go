@@ -86,3 +86,18 @@ func envHost(v string) string {
 	}
 	return strings.ToLower(u.Hostname())
 }
+
+// DiscoverGiteaToken finds a token for the Gitea or Forgejo instance at
+// host: GITEA_TOKEN if GITEA_HOST names that host, or FORGEJO_TOKEN if
+// FORGEJO_HOST does. "" if none. Neither variable has a default host: a
+// token is never sent where the user did not say it belongs.
+func DiscoverGiteaToken(host string) string {
+	for _, prefix := range []string{"GITEA", "FORGEJO"} {
+		if h := os.Getenv(prefix + "_HOST"); h != "" && envHost(h) == host {
+			if v := strings.TrimSpace(os.Getenv(prefix + "_TOKEN")); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
