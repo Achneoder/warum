@@ -1,0 +1,51 @@
+{
+  "name": "warum",
+  "displayName": "warum",
+  "description": "Shows why code looks the way it does: the reasons recorded in the repository, on hover and next to the code.",
+  "version": "0.1.0",
+  "publisher": "achneoder",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Achneoder/warum"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "warum runs git and a local program in the workspace."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "configuration": {
+      "title": "warum",
+      "properties": {
+        "warum.path": {
+          "type": "string",
+          "default": "warum",
+          "scope": "machine",
+          "markdownDescription": "Path of the `warum` executable. A machine setting, so that a workspace cannot choose the program that runs."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.2.1"
+  }
+}

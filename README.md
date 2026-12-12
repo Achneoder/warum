@@ -158,6 +158,35 @@ git fetch --deepen=1000   # or: git fetch --unshallow
 
 In CI, check out with `fetch-depth: 0`, as in the example above.
 
+### In the editor
+
+`warum lsp` is a language server. Editors that speak the Language Server Protocol show
+the recorded reason when you hover over anchored code, mark that code with a hint, and
+warn as soon as an unsaved edit changes or removes it, with what to do about it. Lines
+without a recorded reason stay quiet.
+
+**VS Code:** build and install the extension in [`editors/vscode`](editors/vscode). It
+starts `warum lsp` and does not run in untrusted workspaces.
+
+**Neovim** (0.11 or later), in your configuration:
+
+```lua
+vim.lsp.config('warum', { cmd = { 'warum', 'lsp' }, root_markers = { '.git' } })
+vim.lsp.enable('warum')
+```
+
+**Helix**, in `languages.toml`, then add `warum` to the `language-servers` of each
+language you want it for, next to the servers already listed there:
+
+```toml
+[language-server.warum]
+command = "warum"
+args = ["lsp"]
+```
+
+Other editors with a generic LSP client need the same command, `warum lsp`, for all
+file types.
+
 ### With AI agents
 
 Agents are quick to remove code that looks unnecessary. `warum mcp` gives them the
@@ -180,10 +209,10 @@ Other MCP clients take the same command in their configuration:
 
 ## Status
 
-**Stages 1–4 of the [roadmap](docs/concept.md#7-roadmap):** archaeology on GitHub
+**Stages 1–5 of the [roadmap](docs/concept.md#7-roadmap):** archaeology on GitHub
 repositories, confirmed reasons stored in the repository, read-only tools for AI agents,
-and a check for hooks and CI before anchored code is changed. Editor integration (LSP)
-comes next.
+a check for hooks and CI before anchored code is changed, and reasons in the editor.
+Symbol anchors and more code hosts come next.
 
 - [Concept](docs/concept.md): problem, goals, non-goals, architecture, roadmap
 - [Architecture decisions](docs/adr/)

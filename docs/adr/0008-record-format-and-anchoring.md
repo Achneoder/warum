@@ -26,7 +26,8 @@ fingerprint hashes the lines after the same normalisation used for cosmetic comm
 2. otherwise the lines are followed through the diff from the recorded commit to the
    working tree (insertions above shift them, renames move them); if the fingerprint
    matches exactly there, or in lines the same diff added elsewhere in the file (the
-   block was moved): **current**. History comes before a search by content because a line
+   block was moved), or the hunks touching the lines keep the same tokens (a formatter
+   wrapped them over more or fewer lines): **current**. History comes before a search by content because a line
    can occur more than once, and the record is about the copy history leads to: an
    untouched copy elsewhere never hides that the anchored lines were edited or deleted;
 3. if the lines still exist but were edited: **changed**. The record is still shown,

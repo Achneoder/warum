@@ -564,3 +564,27 @@ func TestADeletedAnchorIsNotHiddenByAnUntouchedCopy(t *testing.T) {
 		t.Errorf("location = %+v, want lost", l)
 	}
 }
+
+func TestAnchorSurvivesBeingRewrappedOverMoreLines(t *testing.T) {
+	r, s, a := anchorFixture(t)
+	r.Write("src/billing.ts",
+		"export function total(items) {",
+		`  // round per line, like the tax authority`,
+		`  return items.reduce(`,
+		`    (s, i) => s + round(i, "line"),`,
+		`    0,`,
+		`  );`,
+		"}")
+	if l := resolve(t, s, a); l.State != Current || l.Start != 2 || l.End != 6 {
+		t.Errorf("location = %+v, want current at 2-6", l)
+	}
+}
+
+func TestDeletedLinesRememberWhereTheyWere(t *testing.T) {
+	r, s, a := anchorFixture(t)
+	r.Write("src/billing.ts", "export function total(items) {", "}")
+	l := resolve(t, s, a)
+	if l.State != Lost || l.AtPath != "src/billing.ts" || l.At != 2 {
+		t.Errorf("location = %+v, want lost before line 2 of src/billing.ts", l)
+	}
+}
