@@ -33,7 +33,12 @@ quote style and trailing punctuation:
   line that was only added, one that is at least 80 % similar (**moved and adapted**).
 
 Single and double quotes are unified; backticks are not, because template literals and raw
-strings mean something else. When several old lines were joined into one, each is blamed
+strings mean something else. Whitespace inside string literals is kept, because formatters
+never change it and `"a b"` and `"ab"` are different values. Strings are recognised
+without a parser per language: a quote that closes on the same line, where `'` only opens
+one when no letter or digit comes right before it (`don't`). Where this misreads code (a
+Rust lifetime such as `&'a str`), the comparison only becomes stricter: a reformatting may
+be reported as a change, never the other way round. When several old lines were joined into one, each is blamed
 and the walk continues from the one changed last, so a later fix to part of a statement is
 not hidden behind the line the statement started on.
 
