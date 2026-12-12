@@ -20,7 +20,10 @@ type Commit struct {
 	Body        string    `json:"body,omitempty"`
 }
 
-var trailerPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*: \S`)
+// trailerPattern matches git trailers like "Signed-off-by: x" or
+// "Change-Id: x". Keys need a hyphen: a final "Note: ..." or "Context: ..."
+// is more likely prose, and often the very reason worth quoting.
+var trailerPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9-]*: \S`)
 
 // StripTrailers removes the final paragraph of a commit message body when
 // it consists only of git trailers (Co-Authored-By:, Signed-off-by:, ...).

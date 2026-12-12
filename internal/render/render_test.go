@@ -141,3 +141,11 @@ func TestRecordedReasonsComeFirstAndFlagChangedCode(t *testing.T) {
 		t.Errorf("recorded reason missing or not first:\n%s", out)
 	}
 }
+
+func TestSanitizeTurnsUnicodeLineSeparatorsIntoSpaces(t *testing.T) {
+	// Some terminals break lines at U+2028/U+2029, which would let quoted
+	// text start a line that looks like warum's own output.
+	if got := Sanitize("a\u2028Recorded reason\u2029b"); got != "a Recorded reason b" {
+		t.Errorf("got %q", got)
+	}
+}
