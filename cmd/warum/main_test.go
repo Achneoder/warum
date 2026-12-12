@@ -100,6 +100,26 @@ func TestNewProviderNeverUsesTheTokenForOtherHosts(t *testing.T) {
 	}
 }
 
+func TestTheGitLabHintNamesOnlyPlainHosts(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a", "a")
+	r.Commit("init")
+	g, err := history.Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Git("remote", "add", "origin", "git@git.example.com:acme/shop.git")
+	if _, notes := newProvider(context.Background(), g, true); len(notes) != 1 || !strings.Contains(notes[0], "git config --global --add warum.gitlab git.example.com") {
+		t.Errorf("notes = %v", notes)
+	}
+	for _, url := range []string{"git@evil.example;echo hacked:acme/shop.git", "git@localhost:acme/shop.git"} {
+		r.Git("remote", "set-url", "origin", url)
+		if _, notes := newProvider(context.Background(), g, true); len(notes) != 1 || strings.Contains(notes[0], "git config") {
+			t.Errorf("%s: notes = %v", url, notes)
+		}
+	}
+}
+
 func TestGitLabInstancesAreThoseTheUserNamed(t *testing.T) {
 	r := gittest.New(t)
 	r.Write("a", "a")

@@ -140,14 +140,20 @@ func (c *GitLab) PullRequestsForCommit(ctx context.Context, sha string) ([]PullR
 	if !isHex(sha) {
 		return nil, fmt.Errorf("invalid commit %q", sha)
 	}
-	var raw []glMergeRequest
-	if err := c.getJSON(ctx, c.projectPath("/repository/commits/"+sha+"/merge_requests"), ttlPullsFound, true, &raw); err != nil {
-		return nil, err
-	}
-	out := make([]PullRequest, 0, len(raw))
-	for _, m := range raw {
-		if c.ours(m.WebURL, "merge_requests", m.IID) {
-			out = append(out, m.convert())
+	var out []PullRequest
+	for page := 1; page <= maxPages; page++ {
+		var raw []glMergeRequest
+		path := c.projectPath(fmt.Sprintf("/repository/commits/%s/merge_requests?per_page=%d&page=%d", sha, perPage, page))
+		if err := c.getJSON(ctx, path, ttlPullsFound, page == 1, &raw); err != nil {
+			return nil, err
+		}
+		for _, m := range raw {
+			if c.ours(m.WebURL, "merge_requests", m.IID) {
+				out = append(out, m.convert())
+			}
+		}
+		if len(raw) < perPage {
+			break
 		}
 	}
 	return out, nil
@@ -194,9 +200,11 @@ type glDiscussion struct {
 }
 
 // ReviewComments lists the discussions on lines of a merge request. GitLab
-// shows no diff hunk, and places a comment only in the commit it was
-// written on, so the current and original fields are the same; history
-// tells whether the lines changed later.
+// places a comment only in the commit it was written on, so the current
+// and original fields are the same; history tells whether the lines
+// changed later. GitLab shows no diff hunk either: one is made from the
+// file in that commit, read through the API (the instance keeps every
+// merge request's commits, even after a squash merge).
 func (c *GitLab) ReviewComments(ctx context.Context, number int) ([]ReviewComment, error) {
 	mr, err := c.PullRequest(ctx, number)
 	if err != nil {
@@ -216,7 +224,74 @@ func (c *GitLab) ReviewComments(ctx context.Context, number int) ([]ReviewCommen
 			break
 		}
 	}
+	files := map[string][]string{}
+	for i := range out {
+		rc := &out[i]
+		if rc.InReplyTo != 0 || rc.Side != "RIGHT" || rc.CommitID == "" || rc.Line < 1 {
+			continue
+		}
+		if lines := c.fileAt(ctx, rc.CommitID, rc.Path, files); lines != nil {
+			rc.DiffHunk = hunkOf(lines, max(1, rc.StartLine), rc.Line)
+		}
+	}
 	return out, nil
+}
+
+// maxFileReads bounds the files read to make hunks for one merge request.
+const maxFileReads = 50
+
+// hunkContext is the lines shown above a comment's lines, as GitHub does.
+const hunkContext = 3
+
+// fileAt returns the lines of path in commit, read once per call of
+// ReviewComments (files) and cached for long: a commit's files never
+// change. nil if it cannot be read.
+func (c *GitLab) fileAt(ctx context.Context, sha, path string, files map[string][]string) []string {
+	key := sha + "\x00" + path
+	if lines, ok := files[key]; ok {
+		return lines
+	}
+	if len(files) >= maxFileReads || path == "" {
+		return nil
+	}
+	files[key] = nil
+	api := c.projectPath("/repository/files/" + url.PathEscape(path) + "/raw?ref=" + sha)
+	body, ok := []byte(nil), false
+	if c.cache != nil {
+		body, ok = c.cache.Get(c.base+api, ttlPullsFound)
+	}
+	if !ok {
+		b, err := c.get(ctx, api)
+		if err != nil {
+			return nil
+		}
+		body = b
+		if c.cache != nil {
+			_ = c.cache.Put(c.base+api, body)
+		}
+	}
+	lines := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimSuffix(l, "\r")
+	}
+	files[key] = lines
+	return lines
+}
+
+// hunkOf shows lines start..end of a file, with a few lines above, as the
+// new side of a diff hunk. "" if the file is shorter.
+func hunkOf(lines []string, start, end int) string {
+	if start > end || end > len(lines) {
+		return ""
+	}
+	from := max(1, start-hunkContext)
+	var b strings.Builder
+	fmt.Fprintf(&b, "@@ -0,0 +%d,%d @@", from, end-from+1)
+	for _, l := range lines[from-1 : end] {
+		b.WriteString("\n+")
+		b.WriteString(l)
+	}
+	return b.String()
 }
 
 // discussion turns a discussion on lines into comments: the first note

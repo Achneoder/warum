@@ -132,9 +132,7 @@ your own words with `-m`), if the lines are still there unchanged. `--all` also 
 answered discussions that asked nothing, were started by a bot, or are about lines the
 pull request changed later.
 
-On GitLab, give the merge request as `!412`. GitLab shows no diff with a comment, so
-`harvest` reads the discussed lines from the commit they were reviewed on; after a squash
-merge, fetch it first with `git fetch origin refs/merge-requests/412/head`.
+On GitLab, give the merge request as `!412`.
 
 ### Guarding changes
 

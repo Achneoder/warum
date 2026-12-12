@@ -77,8 +77,8 @@ type Provider interface {
 	Repo() Repo
 	PullRequestsForCommit(ctx context.Context, sha string) ([]PullRequest, error)
 	PullRequest(ctx context.Context, number int) (*PullRequest, error)
-	// ReviewComments lists the comments on lines of a pull request. A host
-	// that shows no diff hunk leaves DiffHunk empty.
+	// ReviewComments lists the comments on lines of a pull request. DiffHunk
+	// ends with the commented lines; it is empty if they cannot be shown.
 	ReviewComments(ctx context.Context, number int) ([]ReviewComment, error)
 	Issue(ctx context.Context, number int) (*Issue, error)
 	// Refs lists the references in text that point into the repository,

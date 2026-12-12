@@ -236,6 +236,9 @@ func newProvider(ctx context.Context, g *history.Git, noCache bool) (forge.Provi
 		p, err = forge.NewGitHub(forge.GitHubConfig{Repo: repo, Token: forge.DiscoverGitHubToken(ctx), Cache: c, UserAgent: ua})
 	case repo.Host == forge.GitLabHost || slices.Contains(gitLabHosts(ctx), repo.Host):
 		p, err = forge.NewGitLab(forge.GitLabConfig{Repo: repo, Token: forge.DiscoverGitLabToken(ctx, repo.Host), Cache: c, UserAgent: ua})
+	case !forge.ValidHost(repo.Host):
+		// Not a plain host name: name no command to copy with it.
+		return nil, []string{"Code host not supported; showing git history only."}
 	default:
 		return nil, []string{fmt.Sprintf("Code host %s is not supported yet; showing git history only. If it is a GitLab instance: git config --global --add warum.gitlab %s", repo.Host, repo.Host)}
 	}

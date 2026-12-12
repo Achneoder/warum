@@ -39,6 +39,8 @@ func TestParseRemote(t *testing.T) {
 		"https://github.com/a/b?x=1#frag/../../evil",
 		"git@github.com:a/b c.git",
 		"file:///srv/repo.git",
+		"git@evil.example;echo hacked:acme/shop.git",
+		"git@evil.example$(id):acme/shop.git",
 	}
 	for _, raw := range bad {
 		if got, err := ParseRemote(raw); err == nil {

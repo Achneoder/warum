@@ -192,19 +192,6 @@ func (s *Store) Lines(p string) ([]string, bool) {
 	return splitLines(string(data)), true
 }
 
-// LinesAt returns the lines of path in commit, or ok=false if this clone
-// lacks the commit or the file.
-func (s *Store) LinesAt(ctx context.Context, commit, p string) ([]string, bool) {
-	if s.Git == nil || !ValidPath(p) || !history.IsSHA(commit) {
-		return nil, false
-	}
-	data, err := s.Git.ReadFile(ctx, commit, p, maxFileSize)
-	if err != nil {
-		return nil, false
-	}
-	return splitLines(string(data)), true
-}
-
 // Changes implements Source.
 func (s *Store) Changes(ctx context.Context, commit string) ([]history.FileDiff, error) {
 	if s.Git == nil {

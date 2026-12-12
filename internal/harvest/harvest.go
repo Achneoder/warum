@@ -114,7 +114,7 @@ func (c Candidate) Wanted() bool { return c.Asks && !c.Outdated }
 
 // Candidates returns the threads worth recording, with where their lines
 // are now: the wanted ones, or with all every answered thread.
-func Candidates(ctx context.Context, threads []Thread, src Source, all bool) []Candidate {
+func Candidates(ctx context.Context, threads []Thread, src knowledge.Source, all bool) []Candidate {
 	var out []Candidate
 	for _, c := range Answered(threads) {
 		if all || c.Wanted() {
@@ -126,11 +126,10 @@ func Candidates(ctx context.Context, threads []Thread, src Source, all bool) []C
 
 // Locate finds the lines a candidate is about in the working tree and sets
 // its Reviewed anchor and Location. The diff hunk shows how the lines read
-// in the review (or, without a hunk, the comment's commit does); the
-// comment's commit lets history follow them. Only if
+// in the review; the comment's commit lets history follow them. Only if
 // this clone lacks the commit (a squash merge) are they looked for by
 // content.
-func Locate(ctx context.Context, c Candidate, src Source) Candidate {
+func Locate(ctx context.Context, c Candidate, src knowledge.Source) Candidate {
 	c.Location = knowledge.Location{State: knowledge.Lost}
 	root := c.Root()
 	commit, start, end := root.CommitID, root.StartLine, root.Line
@@ -144,12 +143,6 @@ func Locate(ctx context.Context, c Candidate, src Source) Candidate {
 		return c
 	}
 	lines := reviewedLines(root.DiffHunk, end-start+1)
-	if root.DiffHunk == "" && commit != "" {
-		// The host shows no hunk (GitLab): read the lines in the commit.
-		if all, ok := src.LinesAt(ctx, commit, root.Path); ok && end <= len(all) {
-			lines = all[start-1 : end]
-		}
-	}
 	if lines == nil {
 		return c
 	}
@@ -175,22 +168,15 @@ func reviewedLines(hunk string, n int) []string {
 	return newSide[len(newSide)-n:]
 }
 
-// Source is where candidates are located: the working tree, its history,
-// and files as they were in a commit (for hosts that show no diff hunk).
-type Source interface {
-	knowledge.Source
-	LinesAt(ctx context.Context, commit, path string) ([]string, bool)
-}
-
 // Memo returns src with the changes since each commit computed once: the
 // threads of a pull request mostly share a few commits, and each diff
 // reads the whole repository.
-func Memo(src Source) Source {
+func Memo(src knowledge.Source) knowledge.Source {
 	return &memo{Source: src, diffs: map[string][]history.FileDiff{}}
 }
 
 type memo struct {
-	Source
+	knowledge.Source
 	diffs map[string][]history.FileDiff
 }
 

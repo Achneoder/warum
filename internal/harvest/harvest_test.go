@@ -203,7 +203,7 @@ func TestAnEqualLineMovingIntoTheReviewedPlaceDoesNotStandInForIt(t *testing.T) 
 
 // countingSource counts diffs.
 type countingSource struct {
-	Source
+	knowledge.Source
 	diffs int
 }
 
@@ -224,21 +224,5 @@ func TestThreadsOfOneCommitDiffTheRepositoryOnce(t *testing.T) {
 	}
 	if counter.diffs != 1 {
 		t.Errorf("diffed %d times, want once", counter.diffs)
-	}
-}
-
-func TestWithoutAHunkTheLinesComeFromTheCommit(t *testing.T) {
-	_, s, head := repo(t)
-	cs := askedAndAnswered(head)
-	cs[0].DiffHunk = ""
-	got := Candidates(context.Background(), Threads(cs), s, false)
-	if len(got) != 1 || got[0].Location.State != knowledge.Current || got[0].Location.Start != 2 {
-		t.Errorf("candidates = %+v", got)
-	}
-	// Without the commit there is nothing to tell what was reviewed.
-	cs = askedAndAnswered("0123456789012345678901234567890123456789")
-	cs[0].DiffHunk = ""
-	if got := Candidates(context.Background(), Threads(cs), s, false); len(got) != 1 || got[0].Location.State != knowledge.Lost {
-		t.Errorf("without hunk or commit: %+v", got)
 	}
 }

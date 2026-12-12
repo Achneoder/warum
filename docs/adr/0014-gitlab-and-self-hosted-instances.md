@@ -36,11 +36,16 @@ merge request group/project!12"), and review comments come without a diff hunk.
   Pull requests and issues carry `Ref`, the number as the host writes it, and the
   output says "Merge request !12" on GitLab.
 - GitLab places a review comment in the commit it was written on and shows no hunk. The
-  provider reports that position as both the current and the original one, and
-  `warum harvest` reads the reviewed lines from that commit in the clone; history then
-  tells whether they changed later. Without the commit (a squash merge whose branch was
-  deleted) the discussion cannot be located. GitLab keeps every merge request's head as
-  `refs/merge-requests/<n>/head`, which can be fetched to fill the gap.
+  provider reports that position as both the current and the original one, and makes
+  the hunk itself: the commented lines and three above, from the file in that commit,
+  read through the API (once per file and commit, cached for long, at most 50 files per
+  merge request). The instance keeps every merge request's commits, so this works after
+  a squash merge too. Story matching and `warum harvest` then work as on GitHub, and
+  history tells whether the lines changed later.
+- `PullRequestsForCommit` pages through all merge requests that contain a commit, so
+  the one that merged it is found among many.
+- The hint for an unknown host names the configuration command only for a plain host
+  name, and remote hosts are parsed as host names only.
 
 ## Consequences
 

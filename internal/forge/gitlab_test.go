@@ -93,8 +93,12 @@ func TestGitLabSendsTheTokenAndListsOnlyItsOwnMergeRequests(t *testing.T) {
 }
 
 func TestGitLabReadsDiscussionsOnLines(t *testing.T) {
+	var fileReads int32
 	gl := newTestGitLab(t, "", func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.EscapedPath() == "/projects/acme%2Fbackend%2Fshop/repository/files/src%2Ftotal.ts/raw" && r.URL.Query().Get("ref") == sha:
+			atomic.AddInt32(&fileReads, 1)
+			_, _ = w.Write([]byte(strings.Repeat("// header\r\n", 8) + "a\nb\nc\nd\n"))
 		case strings.HasSuffix(r.URL.Path, "/merge_requests/5"):
 			_, _ = fmt.Fprintf(w, `{"iid":5,"title":"t","state":"merged","web_url":"%s/-/merge_requests/5"}`, projectPage)
 		case strings.HasSuffix(r.URL.Path, "/merge_requests/5/discussions"):
@@ -107,6 +111,8 @@ func TestGitLabReadsDiscussionsOnLines(t *testing.T) {
 			  {"id":102,"type":"DiffNote","body":"The tax authority rounds per line.","author":{"username":"dev"},"created_at":"2026-01-01T01:00:00Z"},
 			  {"id":103,"body":"Noted.","author":{"username":"project_7_bot_3f2a"},"created_at":"2026-01-01T02:00:00Z"}]},
 			 {"notes":[{"id":200,"body":"general comment","author":{"username":"rev"}}]},
+			 {"notes":[{"id":250,"type":"DiffNote","body":"and here?","author":{"username":"rev"},
+			   "position":{"head_sha":"%[1]s","new_path":"src/total.ts","position_type":"text","new_line":9}}]},
 			 {"notes":[{"id":300,"type":"DiffNote","body":"gone?","author":{"username":"rev"},
 			   "position":{"head_sha":"HEAD~1","new_path":"src/old.ts","position_type":"text","new_line":null,"old_line":4}}]},
 			 {"notes":[{"id":400,"type":"DiffNote","body":"image","author":{"username":"rev"},
@@ -119,10 +125,21 @@ func TestGitLabReadsDiscussionsOnLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cs) != 4 {
+	if len(cs) != 5 {
 		t.Fatalf("comments = %+v", cs)
 	}
-	root, reply, bot, left := cs[0], cs[1], cs[2], cs[3]
+	root, reply, bot, other, left := cs[0], cs[1], cs[2], cs[3], cs[4]
+	// The hunk shows the commented lines (10-12) and three above, as
+	// GitHub's does; a file read once serves every discussion on it.
+	if want := "@@ -0,0 +7,6 @@\n+// header\n+// header\n+a\n+b\n+c\n+d"; root.DiffHunk != want {
+		t.Errorf("hunk = %q, want %q", root.DiffHunk, want)
+	}
+	if other.ID != 250 || !strings.HasSuffix(other.DiffHunk, "+a") || fileReads != 1 {
+		t.Errorf("second discussion on the file: %+v, %d reads", other, fileReads)
+	}
+	if left.DiffHunk != "" || reply.DiffHunk != "" {
+		t.Error("a hunk was made for a reply or a removed line")
+	}
 	if root.ID != 100 || root.Path != "src/total.ts" || root.Side != "RIGHT" || root.StartLine != 10 || root.Line != 12 ||
 		root.CommitID != sha || root.OriginalLine != 12 || root.OriginalStartLine != 10 || root.OriginalCommitID != sha ||
 		root.URL != projectPage+"/-/merge_requests/5#note_100" || root.Author != "rev" || root.InReplyTo != 0 {
@@ -136,6 +153,24 @@ func TestGitLabReadsDiscussionsOnLines(t *testing.T) {
 	}
 	if left.ID != 300 || left.Side != "LEFT" || left.CommitID != "" {
 		t.Errorf("comment on a removed line = %+v", left)
+	}
+}
+
+func TestGitLabFindsTheMergingRequestOnALaterPage(t *testing.T) {
+	gl := newTestGitLab(t, "", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "2" {
+			_, _ = fmt.Fprintf(w, `[{"iid":500,"state":"merged","merged_at":"2026-01-01T00:00:00Z","web_url":"%s/-/merge_requests/500"}]`, projectPage)
+			return
+		}
+		var page []string
+		for i := 1; i <= perPage; i++ {
+			page = append(page, fmt.Sprintf(`{"iid":%d,"state":"closed","web_url":"%s/-/merge_requests/%d"}`, i, projectPage, i))
+		}
+		_, _ = w.Write([]byte("[" + strings.Join(page, ",") + "]"))
+	})
+	prs, err := gl.PullRequestsForCommit(context.Background(), sha)
+	if err != nil || len(prs) != perPage+1 || prs[perPage].Number != 500 || prs[perPage].MergedAt == nil {
+		t.Errorf("%d merge requests, %v", len(prs), err)
 	}
 }
 

@@ -27,7 +27,12 @@ func (r Repo) Same(owner, name string) bool {
 	return strings.EqualFold(r.Owner, owner) && strings.EqualFold(r.Name, name)
 }
 
-var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+var (
+	segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	// hostChars are the characters of a host name; anything else (an scp
+	// remote takes any text before the colon) is not one.
+	hostChars = regexp.MustCompile(`^[a-z0-9.-]+$`)
+)
 
 // ParseRemote extracts host, owner and name from a git remote URL in URL form
 // (https://host/owner/name.git, ssh://git@host/owner/name) or scp form
@@ -60,7 +65,7 @@ func ParseRemote(raw string) (Repo, error) {
 	if host == GitHubHost {
 		maxParts = 2
 	}
-	if host == "" || len(parts) < 2 || len(parts) > maxParts {
+	if !hostChars.MatchString(host) || len(parts) < 2 || len(parts) > maxParts {
 		return Repo{}, fmt.Errorf("unrecognised remote URL %q", raw)
 	}
 	for _, p := range parts {
