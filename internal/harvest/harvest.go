@@ -1,12 +1,12 @@
-// Package harvest finds review discussions that explain code: a question
-// asked on lines of a pull request and answered there, so that a person can
-// record the answer as the lines' reason (see
-// docs/adr/0012-harvest-reasons-from-review-discussions.md).
+// Package harvest finds review discussions that explain code: a person's
+// remark on lines of a pull request, answered there by someone else, so
+// that a person can record it as the lines' reason (see
+// docs/adr/0012-harvest-reasons-from-review-discussions.md and
+// docs/adr/0017-follow-reviewed-lines-through-the-fix.md).
 package harvest
 
 import (
 	"context"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -29,15 +29,17 @@ func (t Thread) Root() forge.ReviewComment { return t.Comments[0] }
 // Candidate is a thread with where its lines are now.
 type Candidate struct {
 	Thread
-	// Asks is true if a person started the thread with a question.
-	Asks bool
 	// Outdated is true if the pull request changed the lines after the
-	// discussion: the answer may be about code that never landed.
+	// discussion, often in answer to it.
 	Outdated bool
+	// Followed is true if the lines of an outdated discussion were
+	// followed to what the pull request made of them.
+	Followed bool
 	// Reviewed is where the discussed lines were in the review, with their
-	// fingerprint then. Empty if the comment does not say.
+	// fingerprint then; for a Followed discussion, what they became by the
+	// pull request's last commit. Empty if the comment does not say.
 	Reviewed knowledge.Anchor
-	// ReviewedLines are the discussed lines as the review showed them.
+	// ReviewedLines are the lines Reviewed covers.
 	ReviewedLines []string
 	// Location is where the discussed lines are in the working tree. Lost
 	// if they cannot be found.
@@ -73,9 +75,6 @@ func Threads(comments []forge.ReviewComment) []Thread {
 	return out
 }
 
-// question matches text that asks something.
-var question = regexp.MustCompile(`(?i)\?|\b(why|warum|wieso|weshalb|reason)\b`)
-
 // Answer returns the index of the first reply by someone other than the
 // asker that is not a bot's, or -1 if there is none.
 func Answer(t Thread) int {
@@ -99,26 +98,44 @@ func Answered(threads []Thread) []Candidate {
 		if root.Side == "LEFT" || Answer(t) < 0 || !knowledge.ValidPath(root.Path) {
 			continue
 		}
-		out = append(out, Candidate{
-			Thread:   t,
-			Asks:     !root.AuthorIsBot && question.MatchString(root.Body),
-			Outdated: root.Line == 0,
-		})
+		out = append(out, Candidate{Thread: t, Outdated: root.Line == 0})
 	}
 	return out
 }
 
-// Wanted reports whether a candidate is listed by default: a question from
-// a person, answered by someone else, on lines the pull request kept.
-func (c Candidate) Wanted() bool { return c.Asks && !c.Outdated }
+// Wanted reports whether a located candidate is listed by default: a
+// person started it, someone else answered, and its lines are in the
+// working tree. Remarks count as much as questions: reviewers state
+// findings, and the answer says why the code is as it is.
+func (c Candidate) Wanted() bool {
+	return !c.Root().AuthorIsBot && c.Location.State != knowledge.Lost
+}
 
-// Candidates returns the threads worth recording, with where their lines
-// are now: the wanted ones, or with all every answered thread.
-func Candidates(ctx context.Context, threads []Thread, src knowledge.Source, all bool) []Candidate {
+// Revisions reads a file as it was in a commit, which the clone may lack
+// (from the code host); ok is false if it cannot.
+type Revisions func(ctx context.Context, commit, path string) (lines []string, ok bool)
+
+// Fix tells Locate how to follow lines a pull request changed after their
+// review to what it made of them.
+type Fix struct {
+	// Ends are commits that hold the pull request's last version of its
+	// files, best first: its merge commit (in this clone's history), then
+	// its last commit.
+	Ends []string
+	Read Revisions
+}
+
+// Candidates returns the threads worth recording, located: the wanted
+// ones, or with all every answered thread. Only threads people started are
+// located unless all is set.
+func Candidates(ctx context.Context, threads []Thread, src knowledge.Source, fix *Fix, all bool) []Candidate {
 	var out []Candidate
 	for _, c := range Answered(threads) {
-		if all || c.Wanted() {
-			out = append(out, Locate(ctx, c, src))
+		if !all && c.Root().AuthorIsBot {
+			continue
+		}
+		if c = Locate(ctx, c, src, fix); all || c.Wanted() {
+			out = append(out, c)
 		}
 	}
 	return out
@@ -128,8 +145,9 @@ func Candidates(ctx context.Context, threads []Thread, src knowledge.Source, all
 // its Reviewed anchor and Location. The diff hunk shows how the lines read
 // in the review; the comment's commit lets history follow them. Only if
 // this clone lacks the commit (a squash merge) are they looked for by
-// content.
-func Locate(ctx context.Context, c Candidate, src knowledge.Source) Candidate {
+// content. Lines the pull request changed after the review are first
+// followed, through fix, to what the pull request made of them.
+func Locate(ctx context.Context, c Candidate, src knowledge.Source, fix *Fix) Candidate {
 	c.Location = knowledge.Location{State: knowledge.Lost}
 	root := c.Root()
 	commit, start, end := root.CommitID, root.StartLine, root.Line
@@ -148,7 +166,50 @@ func Locate(ctx context.Context, c Candidate, src knowledge.Source) Candidate {
 	}
 	c.ReviewedLines = lines
 	c.Reviewed = knowledge.Anchor{Path: root.Path, Start: start, End: end, Fingerprint: knowledge.Fingerprint(lines), Commit: commit}
+	if c.Outdated {
+		c = followFix(ctx, c, fix)
+	}
 	c.Location = knowledge.Trace(ctx, c.Reviewed, src)
+	return c
+}
+
+// followFix moves an outdated candidate's Reviewed anchor from the commit
+// the comment was written on to the first of fix.Ends that can be read, or
+// else to the comment's CommitID (where the host last placed it), to what
+// the lines became there. Unchanged if that cannot be done: no later
+// commit, a file not readable at both, or lines that no longer read as
+// reviewed or were deleted outright.
+func followFix(ctx context.Context, c Candidate, fix *Fix) Candidate {
+	root := c.Root()
+	from := c.Reviewed.Commit
+	if fix == nil || fix.Read == nil || !history.IsSHA(from) {
+		return c
+	}
+	before, ok := fix.Read(ctx, from, root.Path)
+	if !ok || c.Reviewed.Start < 1 || c.Reviewed.End > len(before) ||
+		knowledge.Fingerprint(before[c.Reviewed.Start-1:c.Reviewed.End]) != c.Reviewed.Fingerprint {
+		return c
+	}
+	for _, to := range append(append([]string(nil), fix.Ends...), root.CommitID) {
+		if !history.IsSHA(to) || to == from {
+			continue
+		}
+		after, ok := fix.Read(ctx, to, root.Path)
+		if !ok {
+			continue
+		}
+		at := knowledge.Location{State: knowledge.Current, Path: root.Path, Start: c.Reviewed.Start, End: c.Reviewed.End}
+		became, ok := knowledge.Became(before, after, at)
+		if !ok {
+			return c
+		}
+		lines := after[became.Start-1 : became.End]
+		c.Followed = true
+		c.ReviewedLines = lines
+		c.Reviewed = knowledge.Anchor{Path: root.Path, Start: became.Start, End: became.End,
+			Fingerprint: knowledge.Fingerprint(lines), Commit: to}
+		return c
+	}
 	return c
 }
 

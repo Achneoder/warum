@@ -2,11 +2,13 @@ package forge
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -115,6 +117,10 @@ type ghPull struct {
 	State    string     `json:"state"`
 	MergedAt *time.Time `json:"merged_at"`
 	User     ghUser     `json:"user"`
+	Head     struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
+	MergeCommitSHA string `json:"merge_commit_sha"`
 }
 
 func (p ghPull) convert() PullRequest {
@@ -122,8 +128,17 @@ func (p ghPull) convert() PullRequest {
 	if p.MergedAt != nil {
 		state = "merged"
 	}
-	return PullRequest{Number: p.Number, Ref: fmt.Sprintf("#%d", p.Number), Title: p.Title, Body: p.Body, URL: p.HTMLURL,
+	pr := PullRequest{Number: p.Number, Ref: fmt.Sprintf("#%d", p.Number), Title: p.Title, Body: p.Body, URL: p.HTMLURL,
 		State: state, Author: p.User.Login, MergedAt: p.MergedAt}
+	// Only full commit names are passed on: they reach git. Before the
+	// merge, merge_commit_sha names a test merge, not history.
+	if history.IsSHA(p.Head.SHA) {
+		pr.Head = p.Head.SHA
+	}
+	if p.MergedAt != nil && history.IsSHA(p.MergeCommitSHA) {
+		pr.MergeCommit = p.MergeCommitSHA
+	}
+	return pr
 }
 
 // PullRequestsForCommit lists the pull requests that contain sha.
@@ -322,4 +337,29 @@ func isHex(s string) bool {
 		}
 	}
 	return true
+}
+
+// FileAt implements FileReader: path as it was in commit, through the
+// contents API (files up to 1 MB). Commits do not change, so the answer is
+// kept long.
+func (c *GitHub) FileAt(ctx context.Context, commit, path string) ([]byte, error) {
+	if !history.IsSHA(commit) || !validFilePath(path) {
+		return nil, fmt.Errorf("invalid file %s:%s", commit, path)
+	}
+	segs := strings.Split(path, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	var raw struct {
+		Type     string `json:"type"`
+		Encoding string `json:"encoding"`
+		Content  string `json:"content"`
+	}
+	if err := c.getJSON(ctx, c.repoPath("/contents/"+strings.Join(segs, "/")+"?ref="+commit), ttlPullsFound, false, &raw); err != nil {
+		return nil, err
+	}
+	if raw.Type != "file" || raw.Encoding != "base64" {
+		return nil, fmt.Errorf("%s at %.10s cannot be read through the API", path, commit)
+	}
+	return base64.StdEncoding.DecodeString(raw.Content) // skips the line breaks GitHub puts in
 }
