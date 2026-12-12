@@ -1,0 +1,98 @@
+name: Release
+
+# A tag vX.Y.Z builds, tests and publishes a release. Pull requests that
+# touch the release build run it without publishing.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release.sh
+      - CHANGELOG.md
+      - editors/vscode/package.json
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Release binaries are built with the newest Go, for its security fixes;
+      # go.mod keeps the oldest Go that builds warum.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Test
+        run: go test -race ./...
+      - name: Version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then v=$REF_NAME
+          else v=v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' editors/vscode/package.json)
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Build archives
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/release.sh "$VERSION" dist
+      - name: Package VS Code extension
+        working-directory: editors/vscode
+        run: |
+          npm ci
+          npx vsce package --out ../../dist/
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- *.tar.gz *.zip *.vsix > SHA256SUMS
+          cat SHA256SUMS
+      - name: Check the binary for this platform
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tar -xzf dist/warum_*_linux_amd64.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP"/warum_*_linux_amd64/warum --version | tee /dev/stderr | grep -qx "warum $VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Publish release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --verify-tag --title "warum $TAG" --notes-file notes.md \
+            -- *.tar.gz *.zip *.vsix SHA256SUMS

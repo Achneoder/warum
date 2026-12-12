@@ -13,6 +13,9 @@ an accepted ADR silently: propose a new ADR that supersedes it.
 - Work on a branch and open a pull request against `main`.
 - Record significant decisions as a new ADR (`docs/adr/NNNN-title.md`) and add it to
   `docs/adr/README.md`.
+- List user-visible changes under `[Unreleased]` in `CHANGELOG.md`. A release is a tag
+  `vX.Y.Z` on `main`, after a pull request that turns `[Unreleased]` into that version
+  and sets the VS Code extension's version (ADR 0018).
 
 ## Invariants (each has tests; keep it that way)
 
@@ -34,7 +37,8 @@ an accepted ADR silently: propose a new ADR that supersedes it.
 - `cmd/warum`: CLI entry point
 - `internal/history`: git CLI wrapper (blame, diff, commit) and cosmetic-change detection
 - `internal/trace`: walks a line back to its meaningful origin
-- `internal/forge`: code host access (GitHub), remote parsing, issue references
+- `internal/forge`: code host access (GitHub, GitLab, Gitea and Forgejo, Bitbucket Cloud),
+  remote parsing, issue references
 - `internal/knowledge`: records in `.warum/`: format, storage, anchoring
 - `internal/guard`: `warum check`, records at a base against a change
 - `internal/mcp`: minimal MCP server (stdio JSON-RPC) for agent tools
@@ -42,3 +46,4 @@ an accepted ADR silently: propose a new ADR that supersedes it.
 - `internal/render`: text and JSON output
 - `internal/cache`: per-user cache of API responses
 - `internal/gittest`: helpers that build throwaway repositories in tests
+- `scripts/release.sh`: builds the release archives (run by `.github/workflows/release.yml`)
