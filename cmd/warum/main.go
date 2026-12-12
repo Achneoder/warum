@@ -32,6 +32,7 @@ Usage:
   warum [flags] <path>:<line>
   warum add <path>:<line>[-<end>] -m <reason> [--source <url>]...
   warum confirm <path>:<line>[-<end>] [-m <reason>]
+  warum harvest <pull request> [<discussion>...] [-m <reason>]
   warum list [<path prefix>]
   warum check [--staged] [<base>]
   warum keep <id> [<path>:<line>[-<end>]]
@@ -44,12 +45,13 @@ gave it its meaning, with that commit's pull request, the review discussion
 about the line and linked issues.
 
 'add' records a reason for lines in the repository's .warum directory,
-'confirm' records what the history says about them, and 'list' shows all
-records and whether their code is still there. 'check' reports changes
-to code with a recorded reason, for hooks and CI, and 'keep' re-anchors a
-reason that still holds after its code changed. 'mcp' serves read-only
-tools to AI agents over the Model Context Protocol, and 'lsp' shows the
-reasons in editors over the Language Server Protocol. Run
+'confirm' records what the history says about them, 'harvest' records
+what a review discussion of a pull request answered about them, and 'list'
+shows all records and whether their code is still there. 'check' reports
+changes to code with a recorded reason, for hooks and CI, and 'keep'
+re-anchors a reason that still holds after its code changed. 'mcp' serves
+read-only tools to AI agents over the Model Context Protocol, and 'lsp'
+shows the reasons in editors over the Language Server Protocol. Run
 'warum <command> -h' for a command's flags.
 
 Flags:
@@ -75,6 +77,7 @@ var commands = map[string]func(context.Context, []string, io.Writer, io.Writer) 
 	"list":    runList,
 	"mcp":     runMCP,
 	"lsp":     runLSP,
+	"harvest": runHarvest,
 	"check":   runCheck,
 	"keep":    runKeep,
 }

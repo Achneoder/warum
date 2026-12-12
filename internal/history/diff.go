@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -143,7 +144,20 @@ func (g *Git) DiffToWorktree(ctx context.Context, commit string) ([]FileDiff, er
 	}
 	out, err := g.run(ctx, append(diffOptions, commit, "--")...)
 	if err != nil {
+		if ctx.Err() == nil && !g.hasCommit(ctx, commit) {
+			return nil, fmt.Errorf("%w: %s", ErrUnknownCommit, commit)
+		}
 		return nil, err
 	}
 	return parseDiff(out)
+}
+
+// ErrUnknownCommit is returned when a commit is not in this clone (e.g.
+// squash-merged away, or beyond a shallow clone's boundary).
+var ErrUnknownCommit = errors.New("commit not in this clone")
+
+// hasCommit reports whether commit is in this clone.
+func (g *Git) hasCommit(ctx context.Context, commit string) bool {
+	_, err := g.run(ctx, "cat-file", "-e", commit+"^{commit}")
+	return err == nil
 }

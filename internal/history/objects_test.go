@@ -118,3 +118,20 @@ func TestDiffToIndexIgnoresInterHunkContext(t *testing.T) {
 		t.Errorf("diffs = %+v, %v", diffs, err)
 	}
 }
+
+func TestADiffFromACommitThisCloneLacksSaysSo(t *testing.T) {
+	r := gittest.New(t)
+	ctx := context.Background()
+	r.Write("a.txt", "one")
+	sha := r.Commit("a")
+	g, err := Open(ctx, r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.DiffToWorktree(ctx, sha); err != nil {
+		t.Errorf("known commit: %v", err)
+	}
+	if _, err := g.DiffToWorktree(ctx, strings.Repeat("ab", 20)); !errors.Is(err, ErrUnknownCommit) {
+		t.Errorf("unknown commit: %v, want ErrUnknownCommit", err)
+	}
+}

@@ -193,6 +193,11 @@ func record(ctx context.Context, target, reason string, sources []string, stdout
 		printErr(stderr, "warum:", err)
 		return 2
 	}
+	return saveRecord(store, anchor, reason, sources, stdout, stderr)
+}
+
+// saveRecord saves a confirmed record of an anchor in store and shows it.
+func saveRecord(store *knowledge.Store, anchor knowledge.Anchor, reason string, sources []string, stdout, stderr io.Writer) int {
 	r := &knowledge.Record{
 		ID:        knowledge.NewID(),
 		Status:    knowledge.StatusConfirmed,
@@ -206,7 +211,7 @@ func record(ctx context.Context, target, reason string, sources []string, stdout
 		printErr(stderr, "warum:", err)
 		return 1
 	}
-	_, _ = fmt.Fprintln(stdout, render.Sanitize(fmt.Sprintf("Recorded %s for %s:%s. Commit it so everyone sees it.", file, rel, lineSpan(start, end))))
+	_, _ = fmt.Fprintln(stdout, render.Sanitize(fmt.Sprintf("Recorded %s for %s:%s. Commit it so everyone sees it.", file, anchor.Path, lineSpan(anchor.Start, anchor.End))))
 	_, _ = fmt.Fprintln(stdout)
 	_, _ = fmt.Fprint(stdout, render.SanitizeText(string(knowledge.Format(r))))
 	return 0
@@ -292,9 +297,20 @@ type listRow struct {
 // tree.
 func newAnchor(ctx context.Context, store *knowledge.Store, rel string, start, end int) (knowledge.Anchor, error) {
 	lines, ok := store.Lines(rel)
+	if !ok {
+		return knowledge.Anchor{}, unreadable(rel)
+	}
+	return anchorFrom(ctx, store, rel, lines, start, end)
+}
+
+func unreadable(rel string) error {
+	return fmt.Errorf("cannot read %s (records anchor to regular files inside the repository)", rel)
+}
+
+// anchorFrom anchors lines start..end of rel as lines, read from store,
+// show them.
+func anchorFrom(ctx context.Context, store *knowledge.Store, rel string, lines []string, start, end int) (knowledge.Anchor, error) {
 	switch {
-	case !ok:
-		return knowledge.Anchor{}, fmt.Errorf("cannot read %s (records anchor to regular files inside the repository)", rel)
 	case end > len(lines):
 		return knowledge.Anchor{}, fmt.Errorf("%s has only %d lines", rel, len(lines))
 	case end-start >= knowledge.MaxAnchorLines:
