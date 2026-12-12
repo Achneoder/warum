@@ -533,3 +533,32 @@ func TestBlameRangeAttributesEveryLine(t *testing.T) {
 		t.Errorf("lines = %+v", lines)
 	}
 }
+
+func TestSameChangeRecognisesACommitCopiedOntoAnotherBranch(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a.txt", "one", "two")
+	r.Commit("base")
+	r.Git("checkout", "-q", "-b", "release")
+	r.Write("b.txt", "release only")
+	r.Commit("release prep")
+	r.Git("checkout", "-q", "main")
+	r.Write("a.txt", "one", "TWO")
+	fix := r.Commit("fix: shout (#7)")
+	r.Write("a.txt", "ONE", "TWO")
+	other := r.Commit("fix: shout more")
+	r.Git("checkout", "-q", "release")
+	r.Git("cherry-pick", fix)
+	copied := r.Git("rev-parse", "HEAD")
+	g, err := Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if copied == fix || !g.SameChange(ctx, fix, copied) {
+		t.Error("a cherry-picked commit is not the same change")
+	}
+	if g.SameChange(ctx, fix, other) || g.SameChange(ctx, fix, "0123456789abcdef0123456789abcdef01234567") || g.SameChange(ctx, fix, "HEAD") ||
+		g.SameChange(ctx, "0123456789abcdef0123456789abcdef01234567", "1123456789abcdef0123456789abcdef01234567") {
+		t.Error("different, unknown or unnamed commits are the same change")
+	}
+}

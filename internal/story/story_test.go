@@ -24,12 +24,14 @@ type fakeProvider struct {
 	issues   map[int]*forge.Issue
 	issueErr error
 	asked    []int
+	listed   int
 	// syntax, if set, reads references (e.g. GitLab's); else GitHub's.
 	syntax forge.Provider
 }
 
 func (f *fakeProvider) Repo() forge.Repo { return f.repo }
 func (f *fakeProvider) PullRequestsForCommit(context.Context, string) ([]forge.PullRequest, error) {
+	f.listed++
 	return f.prs, f.prsErr
 }
 func (f *fakeProvider) PullRequest(_ context.Context, n int) (*forge.PullRequest, error) {
@@ -276,5 +278,79 @@ func TestBuildTellsMergeRequestsFromIssuesWhereTheHostDoes(t *testing.T) {
 	if len(s.Issues) != 2 || s.Issues[0].Title != "Totals are off" || !s.Issues[0].Closes ||
 		s.Issues[1].Title != "Earlier" || !s.Issues[1].IsPullRequest || s.Issues[1].State != "closed" {
 		t.Errorf("issues = %+v", s.Issues)
+	}
+}
+
+// releaseAndFeature is a commit's pull requests on a team that merges
+// features into develop and develop into main: the host lists the release
+// pull request first.
+func releaseAndFeature() *fakeProvider {
+	release := forge.PullRequest{Number: 697, Title: "Staging Release", State: "merged", MergedAt: ptrTime(time.Unix(300, 0))}
+	feature := forge.PullRequest{Number: 695, Title: "fix: reset the sub status", State: "merged", MergedAt: ptrTime(time.Unix(100, 0))}
+	return &fakeProvider{repo: shop, prs: []forge.PullRequest{release, feature},
+		pulls: map[int]*forge.PullRequest{697: &release, 695: &feature}}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
+
+func TestTheStoryIsToldFromThePullRequestThatBroughtTheCommitInNotTheRelease(t *testing.T) {
+	s := Build(context.Background(), traced("fix: reset the sub status", ""), releaseAndFeature())
+	if s.PullRequest == nil || s.PullRequest.Number != 695 {
+		t.Errorf("pull request = %+v, want the feature pull request merged first", s.PullRequest)
+	}
+}
+
+func TestACommitThatNamesItsPullRequestIsToldFromIt(t *testing.T) {
+	p := releaseAndFeature()
+	p.prs = p.prs[:1] // a squash commit: only the release contains it
+	p.pulls[695].MergeCommit = sha
+	s := Build(context.Background(), traced("fix: reset the sub status (#695)", ""), p)
+	if s.PullRequest == nil || s.PullRequest.Number != 695 {
+		t.Errorf("pull request = %+v, want the one the commit names", s.PullRequest)
+	}
+	if p.listed != 0 {
+		t.Errorf("listed the commit's pull requests %d times although it was merged with the one it names", p.listed)
+	}
+}
+
+func TestACommitNamingAnEarlierPullRequestIsNotToldFromIt(t *testing.T) {
+	p := releaseAndFeature()
+	earlier := forge.PullRequest{Number: 12, Title: "feat: rounding", State: "merged", MergeCommit: "1111111111111111111111111111111111111111"}
+	p.pulls[12] = &earlier
+	s := Build(context.Background(), traced("fix: follow-up to rounding (#12)", ""), p)
+	if s.PullRequest == nil || s.PullRequest.Number != 695 {
+		t.Errorf("pull request = %+v; a pull request the host does not relate to the commit was taken from its message", s.PullRequest)
+	}
+}
+
+func TestACommitNamingOneOfItsPullRequestsIsToldFromIt(t *testing.T) {
+	p := releaseAndFeature()
+	s := Build(context.Background(), traced("chore: release (#697)", ""), p)
+	if s.PullRequest == nil || s.PullRequest.Number != 697 || p.listed != 1 {
+		t.Errorf("pull request = %+v, listed %d", s.PullRequest, p.listed)
+	}
+}
+
+func TestACommitNamingNoPullRequestOfThisRepositoryFallsBackToTheList(t *testing.T) {
+	p := releaseAndFeature()
+	s := Build(context.Background(), traced("fix: crash (#12)", ""), p) // #12 is an issue
+	if s.PullRequest == nil || s.PullRequest.Number != 695 || p.listed != 1 {
+		t.Errorf("pull request = %+v, listed %d", s.PullRequest, p.listed)
+	}
+}
+
+func TestACopyOfTheCommitAPullRequestWasMergedWithIsToldFromIt(t *testing.T) {
+	const squash = "2222222222222222222222222222222222222222"
+	p := releaseAndFeature()
+	p.prs = p.prs[:1] // the copy on the release branch is only in the release
+	p.pulls[695].MergeCommit = squash
+	same := func(_ context.Context, a, b string) bool { return a == squash && b == sha }
+	s := BuildWith(context.Background(), traced("fix: reset the sub status (#695)", ""), p, Options{SameChange: same})
+	if s.PullRequest == nil || s.PullRequest.Number != 695 || p.listed != 0 {
+		t.Errorf("pull request = %+v, listed %d; want the one whose merge commit this copies", s.PullRequest, p.listed)
+	}
+	if s := BuildWith(context.Background(), traced("fix: reset the sub status (#695)", ""), p,
+		Options{SameChange: func(context.Context, string, string) bool { return false }}); s.PullRequest == nil || s.PullRequest.Number != 697 {
+		t.Errorf("pull request = %+v; a commit that is no copy was told from the pull request it names", s.PullRequest)
 	}
 }
