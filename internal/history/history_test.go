@@ -300,7 +300,10 @@ func TestStripTrailers(t *testing.T) {
 	cases := map[string]string{
 		"Body.\n\nCo-Authored-By: A <a@x>\nSigned-off-by: B <b@x>":      "Body.",
 		"Body.\n\nNot: a trailer paragraph\nbecause this line is prose": "Body.\n\nNot: a trailer paragraph\nbecause this line is prose",
-		"Fixes: #12":                        "",
+		"Fixes: #12": "Fixes: #12", // could be prose; keep it
+		// A final "Word: text" sentence is often the reason itself.
+		"Round per line.\n\nNote: do not change without asking finance.": "Round per line.\n\nNote: do not change without asking finance.",
+		"Why.\n\nChange-Id: I12ab\nReviewed-on: https://x/1":             "Why.",
 		"":                                  "",
 		"First.\n\nSecond paragraph stays.": "First.\n\nSecond paragraph stays.",
 	}
@@ -308,5 +311,77 @@ func TestStripTrailers(t *testing.T) {
 		if got := StripTrailers(in); got != want {
 			t.Errorf("StripTrailers(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestDiffIsExactWhateverTheUsersDiffConfig(t *testing.T) {
+	// diff.interHunkContext makes git merge nearby hunks and show context
+	// lines between them even with -U0; positions and the following files
+	// must still be read correctly.
+	r := gittest.New(t)
+	r.Write("x.txt", "a", "b", "c", "d", "e")
+	r.Write("y.txt", "one")
+	from := r.Commit("first")
+	r.Write("x.txt", "A", "b", "c", "D", "e")
+	r.Write("y.txt", "two")
+	to := r.Commit("second")
+	r.Git("config", "diff.interHunkContext", "5")
+	g, err := Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := g.Diff(context.Background(), from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || files[1].NewPath != "y.txt" || len(files[1].Hunks) != 1 || files[1].Hunks[0].Added[0] != "two" {
+		t.Fatalf("files = %+v", files)
+	}
+	x := files[0].Hunks
+	if len(x) != 2 || x[1].OldStart != 4 || x[1].Removed[0] != "d" || x[1].Added[0] != "D" {
+		t.Errorf("x.txt hunks = %+v", x)
+	}
+}
+
+func TestParseDiffSkipsContextLinesInsideHunks(t *testing.T) {
+	out := strings.Join([]string{
+		"diff --git a/x b/x",
+		"--- a/x",
+		"+++ b/x",
+		"@@ -1,3 +1,3 @@",
+		"-a",
+		"+A",
+		" b",
+		"-c",
+		"+C",
+		"diff --git a/y b/y",
+		"--- a/y",
+		"+++ b/y",
+		"@@ -1 +1 @@",
+		"-one",
+		"+two",
+	}, "\n")
+	files, err := parseDiff([]byte(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || files[1].OldPath != "y" || len(files[1].Hunks) != 1 {
+		t.Fatalf("files = %+v", files)
+	}
+	if h := files[0].Hunks[0]; len(h.Removed) != 2 || len(h.Added) != 2 {
+		t.Errorf("hunk = %+v", h)
+	}
+}
+
+func TestRemoteURLAppliesInsteadOf(t *testing.T) {
+	r := gittest.New(t)
+	r.Git("remote", "add", "origin", "gh:acme/shop")
+	r.Git("config", "url.https://github.com/.insteadOf", "gh:")
+	g, _ := Open(context.Background(), r.Dir)
+	if got, err := g.RemoteURL(context.Background(), "origin"); err != nil || got != "https://github.com/acme/shop" {
+		t.Errorf("RemoteURL = %q, %v", got, err)
+	}
+	if _, err := g.RemoteURL(context.Background(), "upstream"); err == nil {
+		t.Error("missing remote accepted")
 	}
 }

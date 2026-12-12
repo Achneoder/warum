@@ -186,7 +186,7 @@ func Sanitize(s string) string {
 		switch {
 		case r == '\t':
 			return r
-		case r == '\n' || r == '\r':
+		case r == '\n' || r == '\r' || r == 0x2028 || r == 0x2029:
 			return ' '
 		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
 			return -1

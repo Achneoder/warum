@@ -31,13 +31,18 @@ func (g *Git) Diff(ctx context.Context, from, to string) ([]FileDiff, error) {
 	if !IsSHA(from) || !IsSHA(to) {
 		return nil, fmt.Errorf("invalid diff range %q..%q", from, to)
 	}
-	out, err := g.run(ctx, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-		"--src-prefix=a/", "--dst-prefix=b/", "-M", "-U0", from, to, "--")
+	out, err := g.run(ctx, append(diffOptions, from, to, "--")...)
 	if err != nil {
 		return nil, err
 	}
 	return parseDiff(out)
 }
+
+// diffOptions fix everything about the output that user configuration could
+// change: no colour, external tools or text conversion, fixed prefixes, and
+// hunks with no context lines that are not merged (diff.interHunkContext).
+var diffOptions = []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv",
+	"--src-prefix=a/", "--dst-prefix=b/", "-M", "-U0", "--inter-hunk-context=0"}
 
 var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
@@ -59,6 +64,9 @@ func parseDiff(out []byte) ([]FileDiff, error) {
 				left--
 			case strings.HasPrefix(l, "+"):
 				hunk.Added = append(hunk.Added, l[1:])
+				right--
+			case strings.HasPrefix(l, " "): // context, should git show any
+				left--
 				right--
 			}
 			continue // "\ No newline at end of file" and anything else
@@ -121,8 +129,7 @@ func (g *Git) DiffToWorktree(ctx context.Context, commit string) ([]FileDiff, er
 	if !IsSHA(commit) {
 		return nil, fmt.Errorf("invalid commit %q", commit)
 	}
-	out, err := g.run(ctx, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-		"--src-prefix=a/", "--dst-prefix=b/", "-M", "-U0", commit, "--")
+	out, err := g.run(ctx, append(diffOptions, commit, "--")...)
 	if err != nil {
 		return nil, err
 	}

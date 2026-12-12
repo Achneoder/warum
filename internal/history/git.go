@@ -63,9 +63,13 @@ func (g *Git) ResolveCommit(ctx context.Context, rev string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// RemoteURL returns the fetch URL of the named remote.
+// RemoteURL returns the fetch URL of the named remote, with url.*.insteadOf
+// rewrites applied.
 func (g *Git) RemoteURL(ctx context.Context, remote string) (string, error) {
-	out, err := g.run(ctx, "config", "--get", "remote."+remote+".url")
+	if remote == "" || strings.HasPrefix(remote, "-") {
+		return "", fmt.Errorf("invalid remote %q", remote)
+	}
+	out, err := g.run(ctx, "remote", "get-url", remote)
 	if err != nil {
 		return "", fmt.Errorf("no remote named %q", remote)
 	}

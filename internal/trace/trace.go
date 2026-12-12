@@ -109,7 +109,9 @@ func Run(ctx context.Context, g *history.Git, path string, line int, opt Options
 	}
 }
 
+// fileExists reports whether p is a regular file, not following a symbolic
+// link: the file comes from the repository, which may not be trusted.
 func fileExists(p string) bool {
-	st, err := os.Stat(p)
+	st, err := os.Lstat(p)
 	return err == nil && st.Mode().IsRegular()
 }
