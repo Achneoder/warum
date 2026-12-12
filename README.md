@@ -98,6 +98,28 @@ the reason first for everyone, and follows the lines through reformatting, inser
 and file renames. If the code is edited later, the reason is still shown, with a
 warning that it may no longer hold.
 
+### Keeping what reviews explained
+
+When a review asked why some lines are the way they are and got an answer,
+`warum harvest` keeps it:
+
+```console
+$ warum harvest 412
+Review discussions of #412 "Round per line item":
+
+  [3] src/billing/total.ts:42
+      reviewer: Why per line and not once for the total?
+      dev: The tax authority rounds every line; rounding the sum fails audits (#398).
+      https://github.com/acme/shop/pull/412#discussion_r1234
+
+$ warum harvest 412 3
+```
+
+The second command records the discussion as the reason for those lines, quoting it (or
+your own words with `-m`), if the lines are still there unchanged. `--all` also lists
+answered discussions that asked nothing, were started by a bot, or are about lines the
+pull request changed later.
+
 ### Guarding changes
 
 `warum check` reports when a change edits or removes code that has a recorded reason,

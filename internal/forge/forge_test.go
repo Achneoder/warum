@@ -248,3 +248,26 @@ func TestGitHubDoesNotCacheErrors(t *testing.T) {
 		t.Errorf("error response cached: %v", cache.m)
 	}
 }
+
+func TestGitHubReadsWhereAReviewCommentIsAndWhoWroteIt(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	gh, _ := newTestGitHub(t, "", nil, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `[{"id":1,"path":"a.go","line":5,"start_line":3,"original_line":7,"original_start_line":6,
+			"commit_id":%q,"original_commit_id":"--upload-pack=evil","side":"RIGHT","body":"b","user":{"login":"Copilot","type":"Bot"}},
+			{"id":2,"path":"a.go","line":null,"body":"c","user":{"login":"ada","type":"User"}}]`, sha)
+	})
+	cs, err := gh.ReviewComments(context.Background(), 9)
+	if err != nil || len(cs) != 2 {
+		t.Fatalf("%v %+v", err, cs)
+	}
+	c := cs[0]
+	if c.Line != 5 || c.StartLine != 3 || c.OriginalLine != 7 || c.OriginalStartLine != 6 || c.Side != "RIGHT" || !c.AuthorIsBot {
+		t.Errorf("comment = %+v", c)
+	}
+	if c.CommitID != sha || c.OriginalCommitID != "" {
+		t.Errorf("commits = %q, %q: only full commit names may pass", c.CommitID, c.OriginalCommitID)
+	}
+	if cs[1].Line != 0 || cs[1].AuthorIsBot {
+		t.Errorf("outdated comment by a person = %+v", cs[1])
+	}
+}

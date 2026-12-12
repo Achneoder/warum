@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/Achneoder/warum/internal/history"
 )
 
 // GitHubHost is the only host the GitHub provider talks to. Credentials are
@@ -89,6 +91,7 @@ func (c *GitHub) Repo() Repo { return c.repo }
 
 type ghUser struct {
 	Login string `json:"login"`
+	Type  string `json:"type"`
 }
 
 type ghPull struct {
@@ -138,16 +141,21 @@ func (c *GitHub) PullRequest(ctx context.Context, number int) (*PullRequest, err
 }
 
 type ghComment struct {
-	ID           int64     `json:"id"`
-	InReplyToID  int64     `json:"in_reply_to_id"`
-	Path         string    `json:"path"`
-	Line         *int      `json:"line"`
-	OriginalLine *int      `json:"original_line"`
-	DiffHunk     string    `json:"diff_hunk"`
-	Body         string    `json:"body"`
-	HTMLURL      string    `json:"html_url"`
-	CreatedAt    time.Time `json:"created_at"`
-	User         ghUser    `json:"user"`
+	ID                int64     `json:"id"`
+	InReplyToID       int64     `json:"in_reply_to_id"`
+	Path              string    `json:"path"`
+	Line              *int      `json:"line"`
+	OriginalLine      *int      `json:"original_line"`
+	StartLine         *int      `json:"start_line"`
+	OriginalStartLine *int      `json:"original_start_line"`
+	CommitID          string    `json:"commit_id"`
+	OriginalCommitID  string    `json:"original_commit_id"`
+	Side              string    `json:"side"`
+	DiffHunk          string    `json:"diff_hunk"`
+	Body              string    `json:"body"`
+	HTMLURL           string    `json:"html_url"`
+	CreatedAt         time.Time `json:"created_at"`
+	User              ghUser    `json:"user"`
 }
 
 // ReviewComments lists the line comments of a pull request's reviews.
@@ -161,12 +169,15 @@ func (c *GitHub) ReviewComments(ctx context.Context, number int) ([]ReviewCommen
 		}
 		for _, r := range raw {
 			rc := ReviewComment{ID: r.ID, InReplyTo: r.InReplyToID, Path: r.Path, DiffHunk: r.DiffHunk,
-				Body: r.Body, Author: r.User.Login, URL: r.HTMLURL, CreatedAt: r.CreatedAt}
-			if r.Line != nil {
-				rc.Line = *r.Line
+				Body: r.Body, Author: r.User.Login, AuthorIsBot: r.User.Type == "Bot", URL: r.HTMLURL,
+				CreatedAt: r.CreatedAt, Side: r.Side, Line: deref(r.Line), OriginalLine: deref(r.OriginalLine),
+				StartLine: deref(r.StartLine), OriginalStartLine: deref(r.OriginalStartLine)}
+			// Only full commit names are passed on: they reach git.
+			if history.IsSHA(r.CommitID) {
+				rc.CommitID = r.CommitID
 			}
-			if r.OriginalLine != nil {
-				rc.OriginalLine = *r.OriginalLine
+			if history.IsSHA(r.OriginalCommitID) {
+				rc.OriginalCommitID = r.OriginalCommitID
 			}
 			out = append(out, rc)
 		}
@@ -175,6 +186,13 @@ func (c *GitHub) ReviewComments(ctx context.Context, number int) ([]ReviewCommen
 		}
 	}
 	return out, nil
+}
+
+func deref(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
 }
 
 type ghIssue struct {

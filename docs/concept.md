@@ -180,7 +180,7 @@ worthless. This rule beats every convenience feature.
 | **3. Agents**      | MCP server: `why(path, line)`, `check(diff)`                                                      | An agent consults `warum` before deleting anchored code   |
 | **4. Guard**       | `warum check` for diffs; git hook and one-line CI step                                            | Removing anchored code without acknowledgement is flagged |
 | **5. Editor**      | LSP: hover rationale, diagnostics on stale rationale                                              | Hover works in at least VS Code and Neovim                |
-| **6. Breadth**     | Symbol anchors via syntax parsing, more forges, review-thread capture, optional LLM condensing    | —                                                         |
+| **6. Breadth**     | Review-thread capture, more forges, symbol anchors via syntax parsing (LLM condensing: ADR 0013)  | —                                                         |
 
 ## 8. Open questions
 
@@ -188,6 +188,7 @@ worthless. This rule beats every convenience feature.
   in Go. Options: wasm-compiled grammars on a pure-Go runtime, cgo builds per platform,
   or a smaller set of hand-picked languages first.
 - **Stale detection thresholds.** How much change before rationale is considered stale?
-- **Review capture UX.** Bot comment, forge app, or local command over the PR?
+- ~~**Review capture UX.** Bot comment, forge app, or local command over the PR?~~ A
+  local command: [ADR 0012](adr/0012-harvest-reasons-from-review-discussions.md).
 - **Squash-merge histories** lose intermediate commits. How far do PR-level answers go?
 - **Monorepos and submodules.** One `.warum/` per repository, or per package?

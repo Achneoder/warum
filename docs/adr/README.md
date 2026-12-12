@@ -13,3 +13,5 @@
 | [0009](0009-offer-read-only-tools-to-agents.md)             | Offer read-only tools to agents, scoped to one repository    | accepted |
 | [0010](0010-guard-anchored-code-in-changes.md)              | Guard anchored code in changes                               | accepted |
 | [0011](0011-show-reasons-in-the-editor-over-lsp.md)         | Show reasons in the editor over the Language Server Protocol | accepted |
+| [0012](0012-harvest-reasons-from-review-discussions.md)     | Harvest reasons from review discussions                      | accepted |
+| [0013](0013-no-built-in-llm-condensing.md)                  | No built-in LLM condensing                                   | accepted |

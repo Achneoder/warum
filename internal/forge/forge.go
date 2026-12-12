@@ -25,16 +25,28 @@ type PullRequest struct {
 
 // ReviewComment is a comment on a line of a pull request's diff.
 type ReviewComment struct {
-	ID           int64     `json:"id"`
-	InReplyTo    int64     `json:"in_reply_to,omitempty"`
-	Path         string    `json:"path"`
-	Line         int       `json:"line,omitempty"`
-	OriginalLine int       `json:"original_line,omitempty"`
-	DiffHunk     string    `json:"-"`
-	Body         string    `json:"body"`
-	Author       string    `json:"author,omitempty"`
-	URL          string    `json:"url"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           int64  `json:"id"`
+	InReplyTo    int64  `json:"in_reply_to,omitempty"`
+	Path         string `json:"path"`
+	Line         int    `json:"line,omitempty"`
+	OriginalLine int    `json:"original_line,omitempty"`
+	// StartLine and OriginalStartLine are set when the comment covers
+	// several lines, up to Line and OriginalLine. Line and StartLine refer
+	// to CommitID, the pull request's latest commit; they are 0 when the
+	// comment is outdated. The original fields refer to OriginalCommitID,
+	// the commit the comment was written on.
+	StartLine         int    `json:"start_line,omitempty"`
+	OriginalStartLine int    `json:"original_start_line,omitempty"`
+	CommitID          string `json:"-"`
+	OriginalCommitID  string `json:"-"`
+	// Side is "LEFT" for a comment on removed lines, "RIGHT" otherwise.
+	Side        string    `json:"-"`
+	DiffHunk    string    `json:"-"`
+	Body        string    `json:"body"`
+	Author      string    `json:"author,omitempty"`
+	AuthorIsBot bool      `json:"-"`
+	URL         string    `json:"url"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // Issue is an issue, or a pull request referenced like one.
