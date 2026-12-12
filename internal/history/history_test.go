@@ -24,10 +24,11 @@ func TestParsePorcelainReadsHeadersAndContent(t *testing.T) {
 		"\t\ttotal := round(x)",
 		"",
 	}, "\n")
-	b, err := parsePorcelain([]byte(out))
-	if err != nil {
-		t.Fatal(err)
+	lines, err := parsePorcelain([]byte(out))
+	if err != nil || len(lines) != 1 {
+		t.Fatal(lines, err)
 	}
+	b := lines[0]
 	if b.Commit != "0123456789012345678901234567890123456789" || b.Line != 7 {
 		t.Errorf("commit/line = %s/%d", b.Commit, b.Line)
 	}
@@ -483,5 +484,25 @@ func TestClassifyListsEveryLineAJoinedLineDrawsOn(t *testing.T) {
 	v := Classify(diffs, "a.ts", 4)
 	if !v.Cosmetic || v.OldLine != 4 || !slices.Equal(v.Joined, []int{4, 5, 6}) {
 		t.Errorf("verdict = %+v", v)
+	}
+}
+
+func TestBlameRangeAttributesEveryLine(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a.txt", "one", "two", "three")
+	first := r.Commit("first")
+	r.Write("a.txt", "one", "TWO", "three")
+	second := r.Commit("second")
+	g, err := Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := g.BlameRange(context.Background(), "a.txt", 1, 3, BlameOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 3 || lines[0].Commit != first || lines[1].Commit != second || lines[2].Commit != first ||
+		lines[2].Content != "three" || lines[2].Line != 3 || lines[2].Summary != "first" {
+		t.Errorf("lines = %+v", lines)
 	}
 }

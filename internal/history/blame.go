@@ -41,10 +41,19 @@ func (b *BlameLine) Uncommitted() bool { return strings.Trim(b.Commit, "0") == "
 // ignoring whitespace changes and following code moved or copied from other
 // files.
 func (g *Git) Blame(ctx context.Context, path string, line int, opt BlameOptions) (*BlameLine, error) {
-	if line < 1 {
-		return nil, fmt.Errorf("line must be 1 or greater, got %d", line)
+	lines, err := g.BlameRange(ctx, path, line, line, opt)
+	if err != nil {
+		return nil, err
 	}
-	args := []string{"blame", "--porcelain", "-w", "-C", "-C", "-C", "-L", fmt.Sprintf("%d,%d", line, line)}
+	return &lines[0], nil
+}
+
+// BlameRange is Blame for the lines start..end, in one call.
+func (g *Git) BlameRange(ctx context.Context, path string, start, end int, opt BlameOptions) ([]BlameLine, error) {
+	if start < 1 || end < start {
+		return nil, fmt.Errorf("invalid line range %d-%d", start, end)
+	}
+	args := []string{"blame", "--line-porcelain", "-w", "-C", "-C", "-C", "-L", fmt.Sprintf("%d,%d", start, end)}
 	if opt.IgnoreRevsFile != "" {
 		args = append(args, "--ignore-revs-file", opt.IgnoreRevsFile)
 	}
@@ -59,29 +68,45 @@ func (g *Git) Blame(ctx context.Context, path string, line int, opt BlameOptions
 	if err != nil {
 		return nil, err
 	}
-	return parsePorcelain(out)
+	lines, err := parsePorcelain(out)
+	if err != nil {
+		return nil, err
+	}
+	if len(lines) != end-start+1 {
+		return nil, fmt.Errorf("blame returned %d lines for %d-%d", len(lines), start, end)
+	}
+	return lines, nil
 }
 
-func parsePorcelain(out []byte) (*BlameLine, error) {
+// parsePorcelain reads git blame --line-porcelain output: every line has a
+// header, its commit's details, and its content after a tab.
+func parsePorcelain(out []byte) ([]BlameLine, error) {
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	if !sc.Scan() {
-		return nil, errors.New("empty blame output")
-	}
-	head := strings.Fields(sc.Text())
-	if len(head) < 3 {
-		return nil, fmt.Errorf("unexpected blame header %q", sc.Text())
-	}
-	orig, err := strconv.Atoi(head[1])
-	if err != nil {
-		return nil, fmt.Errorf("unexpected blame header %q", sc.Text())
-	}
-	b := &BlameLine{Commit: head[0], Line: orig}
+	var lines []BlameLine
+	var b *BlameLine
 	for sc.Scan() {
 		l := sc.Text()
+		if b == nil {
+			if l == "" {
+				continue
+			}
+			head := strings.Fields(l)
+			if len(head) < 3 {
+				return nil, fmt.Errorf("unexpected blame header %q", l)
+			}
+			orig, err := strconv.Atoi(head[1])
+			if err != nil {
+				return nil, fmt.Errorf("unexpected blame header %q", l)
+			}
+			b = &BlameLine{Commit: head[0], Line: orig}
+			continue
+		}
 		if strings.HasPrefix(l, "\t") {
 			b.Content = l[1:]
-			return b, nil
+			lines = append(lines, *b)
+			b = nil
+			continue
 		}
 		key, val, _ := strings.Cut(l, " ")
 		switch key {
@@ -102,5 +127,11 @@ func parsePorcelain(out []byte) (*BlameLine, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	return nil, errors.New("blame output ended before the line's content")
+	if b != nil {
+		return nil, errors.New("blame output ended before the line's content")
+	}
+	if len(lines) == 0 {
+		return nil, errors.New("empty blame output")
+	}
+	return lines, nil
 }

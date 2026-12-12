@@ -144,11 +144,27 @@ func explain(ctx context.Context, path string, line int, opt options) (*story.St
 			return nil, nil, err
 		}
 	}
+	sess := &session{git: g, rel: rel}
 	tr, err := trace.Run(ctx, g, rel, line, topt)
 	if err != nil {
-		return nil, nil, err
+		// Without history (no commits yet, a broken clone) recorded
+		// reasons still answer the question.
+		if opt.rev != "" {
+			return nil, nil, err
+		}
+		matches, recNotes := recordsAt(ctx, g, rel, line)
+		if len(matches) == 0 {
+			return nil, nil, err
+		}
+		st := &story.Story{Path: rel, Line: line}
+		if lines, ok := (&knowledge.Store{Root: g.Root, Git: g}).Lines(rel); ok && line <= len(lines) {
+			st.Content = lines[line-1]
+		}
+		st.AddRecorded(matches)
+		st.Notes = append(st.Notes, recNotes...)
+		st.Notes = append(st.Notes, "Could not read the history of this line: "+err.Error())
+		return st, sess, nil
 	}
-	sess := &session{git: g, rel: rel}
 	var notes []string
 	if !opt.offline && !tr.Uncommitted {
 		sess.provider, notes = newProvider(ctx, g, opt.noCache)

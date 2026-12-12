@@ -44,7 +44,11 @@ func runAdd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	text, err := readReason(*reason, stdinReader)
-	if err != nil || strings.TrimSpace(text) == "" {
+	if err != nil {
+		printErr(stderr, "warum add:", err)
+		return 2
+	}
+	if strings.TrimSpace(text) == "" {
 		_, _ = fmt.Fprintln(stderr, "warum add: a reason is required (-m)")
 		return 2
 	}
@@ -72,17 +76,17 @@ func runConfirm(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	path, start, end, err := parseRange(positional[0])
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum confirm:", err)
+		printErr(stderr, "warum confirm:", err)
 		return 2
 	}
 	line, others, err := originLine(ctx, path, start, end)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum confirm:", err)
+		printErr(stderr, "warum confirm:", err)
 		return 1
 	}
 	st, sess, err := explain(ctx, path, line, options{offline: *offline, maxDepth: trace.DefaultMaxDepth})
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum confirm:", err)
+		printErr(stderr, "warum confirm:", err)
 		return 1
 	}
 	if st.Origin == nil {
@@ -94,10 +98,14 @@ func runConfirm(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	text, err := readReason(*reason, stdinReader)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum confirm:", err)
+		printErr(stderr, "warum confirm:", err)
 		return 2
 	}
 	if strings.TrimSpace(text) == "" {
+		if st.Incomplete {
+			_, _ = fmt.Fprintln(stderr, "warum confirm: the history ends before the line's origin (shallow clone or too many cosmetic commits), so the quoted commit may be the wrong one; fetch more history, or give the reason with -m")
+			return 1
+		}
 		text = quoteCommit(st)
 	}
 	sources := sourcesOf(st, sess)
@@ -110,14 +118,29 @@ func runConfirm(ctx context.Context, args []string, stdout, stderr io.Writer) in
 // originLine picks the line of start..end whose origin is oldest: in a
 // block, that is where its logic was introduced; later origins are edits.
 // Lines too short to say anything ("}") are not considered. It also returns
-// the other origins found, newest first, to be kept as sources.
+// the other origins found, newest first, to be kept as sources. Lines with
+// uncommitted changes are refused: their reason is not in the history.
 func originLine(ctx context.Context, path string, start, end int) (int, []string, error) {
 	if start == end {
 		return start, nil, nil
 	}
+	if end-start >= knowledge.MaxAnchorLines {
+		return 0, nil, fmt.Errorf("anchor at most %d lines; link to an ADR for larger reasons", knowledge.MaxAnchorLines)
+	}
 	g, rel, err := locate(ctx, path)
 	if err != nil {
 		return 0, nil, err
+	}
+	// One blame for the whole range; the walk past cosmetic commits then
+	// starts from it, sharing what it reads between lines.
+	blamed, err := g.BlameRange(ctx, rel, start, end, trace.BlameOptionsFor(g, ""))
+	if err != nil {
+		return 0, nil, err
+	}
+	for i, b := range blamed {
+		if b.Uncommitted() {
+			return 0, nil, fmt.Errorf("line %d has uncommitted changes; commit them first, or use 'warum add'", start+i)
+		}
 	}
 	type found struct {
 		line int
@@ -126,16 +149,20 @@ func originLine(ctx context.Context, path string, start, end int) (int, []string
 	}
 	var origins []found
 	seen := map[string]bool{}
-	for l := start; l <= end && l-start < maxTracedLines; l++ {
-		tr, err := trace.Run(ctx, g, rel, l, trace.Options{})
+	memo := &trace.Memo{}
+	for i := range blamed {
+		if len(history.Normalize(blamed[i].Content)) < 4 {
+			continue
+		}
+		tr, err := trace.Run(ctx, g, rel, start+i, trace.Options{First: &blamed[i], Memo: memo})
 		if err != nil {
 			return 0, nil, err
 		}
-		if tr.Uncommitted || len(history.Normalize(tr.Content)) < 4 || seen[tr.Commit.SHA] {
+		if seen[tr.Commit.SHA] {
 			continue
 		}
 		seen[tr.Commit.SHA] = true
-		origins = append(origins, found{l, tr.Commit.AuthorTime, tr.Commit.SHA})
+		origins = append(origins, found{start + i, tr.Commit.AuthorTime, tr.Commit.SHA})
 	}
 	if len(origins) == 0 {
 		return start, nil, nil
@@ -148,29 +175,26 @@ func originLine(ctx context.Context, path string, start, end int) (int, []string
 	return origins[0].line, others, nil
 }
 
-// maxTracedLines bounds the lines confirm traces in a range.
-const maxTracedLines = 50
-
 // record anchors a new record to target and saves it.
 func record(ctx context.Context, target, reason string, sources []string, stdout, stderr io.Writer) int {
 	path, start, end, err := parseRange(target)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum:", err)
+		printErr(stderr, "warum:", err)
 		return 2
 	}
 	g, rel, err := locate(ctx, path)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum:", err)
+		printErr(stderr, "warum:", err)
 		return 1
 	}
 	store := &knowledge.Store{Root: g.Root, Git: g}
 	lines, ok := store.Lines(rel)
 	switch {
 	case !ok:
-		_, _ = fmt.Fprintf(stderr, "warum: cannot read %s (records anchor to regular files inside the repository)\n", rel)
+		_, _ = fmt.Fprintln(stderr, render.Sanitize(fmt.Sprintf("warum: cannot read %s (records anchor to regular files inside the repository)", rel)))
 		return 1
 	case end > len(lines):
-		_, _ = fmt.Fprintf(stderr, "warum: %s has only %d lines\n", rel, len(lines))
+		_, _ = fmt.Fprintln(stderr, render.Sanitize(fmt.Sprintf("warum: %s has only %d lines", rel, len(lines))))
 		return 2
 	case end-start >= knowledge.MaxAnchorLines:
 		_, _ = fmt.Fprintf(stderr, "warum: anchor at most %d lines; link to an ADR for larger reasons\n", knowledge.MaxAnchorLines)
@@ -190,10 +214,11 @@ func record(ctx context.Context, target, reason string, sources []string, stdout
 	}
 	file, err := store.Save(r)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum:", err)
+		printErr(stderr, "warum:", err)
 		return 1
 	}
-	_, _ = fmt.Fprintf(stdout, "Recorded %s for %s:%s. Commit it so everyone sees it.\n\n", file, rel, lineSpan(start, end))
+	_, _ = fmt.Fprintln(stdout, render.Sanitize(fmt.Sprintf("Recorded %s for %s:%s. Commit it so everyone sees it.", file, rel, lineSpan(start, end))))
+	_, _ = fmt.Fprintln(stdout)
 	_, _ = fmt.Fprint(stdout, render.SanitizeText(string(knowledge.Format(r))))
 	return 0
 }
@@ -220,13 +245,13 @@ func runList(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	g, prefix, err := locateDir(ctx, dir)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum list:", err)
+		printErr(stderr, "warum list:", err)
 		return 1
 	}
 	store := &knowledge.Store{Root: g.Root, Git: g}
 	records, invalid, err := store.Load()
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum list:", err)
+		printErr(stderr, "warum list:", err)
 		return 1
 	}
 	var rows []listRow
@@ -334,9 +359,18 @@ func readReason(flagValue string, stdin io.Reader) (string, error) {
 	if stdin == nil {
 		return "", errors.New("no standard input")
 	}
-	b, err := io.ReadAll(io.LimitReader(stdin, 64<<10))
-	return string(b), err
+	b, err := io.ReadAll(io.LimitReader(stdin, maxReasonBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > maxReasonBytes {
+		return "", fmt.Errorf("the reason is longer than %d KiB; link to a document instead", maxReasonBytes>>10)
+	}
+	return string(b), nil
 }
+
+// maxReasonBytes bounds a reason read from standard input.
+const maxReasonBytes = 64 << 10
 
 // parseRange splits "<path>:<line>" or "<path>:<start>-<end>".
 func parseRange(s string) (string, int, int, error) {

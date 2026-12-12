@@ -34,6 +34,9 @@ type Story struct {
 	Line        int    `json:"line"`
 	Content     string `json:"content"`
 	Uncommitted bool   `json:"uncommitted,omitempty"`
+	// Incomplete: the walk stopped early (shallow clone, depth limit), so
+	// the origin shown may not be the real one.
+	Incomplete bool `json:"incomplete,omitempty"`
 
 	// Recorded are reasons people confirmed for this line (.warum/).
 	Recorded []Recorded `json:"recorded,omitempty"`
@@ -110,6 +113,7 @@ func Build(ctx context.Context, tr *trace.Result, p forge.Provider) *Story {
 	c := tr.Commit
 	s.Origin = &Origin{Commit: c.SHA, Subject: c.Subject, Body: c.Body, Author: c.Author,
 		Date: c.AuthorTime, Path: tr.Origin.Path, Line: tr.Origin.Line}
+	s.Incomplete = tr.Boundary || tr.DepthExhausted
 	if tr.Boundary {
 		s.Notes = append(s.Notes, "The history is shallow, so the line may be older than shown. Fetch more history (git fetch --deepen=1000) and ask again.")
 	}
