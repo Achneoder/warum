@@ -3,6 +3,7 @@ package trace
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -202,5 +203,26 @@ func TestFlagsTheEdgeOfAShallowClone(t *testing.T) {
 	}
 	if !res.Boundary {
 		t.Errorf("origin %q at the edge of a shallow clone must be flagged", res.Commit.Subject)
+	}
+}
+
+func TestIgnoresAnIgnoreRevsFileThatIsASymlink(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a.go", "var limit = 10")
+	r.Commit("origin")
+	r.Write("a.go", "var limit = 10 // tuned")
+	noisy := r.Commit("chore: mass comment update")
+	r.Write("revs.txt", noisy)
+	if err := os.Symlink("revs.txt", filepath.Join(r.Dir, ".git-blame-ignore-revs")); err != nil {
+		t.Skip("symlinks not supported:", err)
+	}
+	r.Commit("chore: link ignore file")
+
+	res, err := Run(context.Background(), open(t, r), "a.go", 1, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Commit.SHA != noisy {
+		t.Errorf("origin = %q; a symlinked ignore file must not be followed", res.Commit.Subject)
 	}
 }
