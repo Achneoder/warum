@@ -88,7 +88,11 @@ func Text(w io.Writer, s *story.Story, opt Options) error {
 		if pr.Author != "" {
 			by = " · @" + pr.Author
 		}
-		p.line("Pull request #%d · %s%s", pr.Number, pr.State, by)
+		noun := "Pull request"
+		if pr.IsMergeRequest() {
+			noun = "Merge request"
+		}
+		p.line("%s %s · %s%s", noun, refOf(pr.Ref, pr.Number), pr.State, by)
 		p.line(indent+"%s", pr.Title)
 		p.line(indent+"%s", pr.URL)
 		if body := excerpt(pr.Body, excerptLines, opt.Full); body != "" {
@@ -117,7 +121,7 @@ func Text(w io.Writer, s *story.Story, opt Options) error {
 			continue
 		}
 		p.blank()
-		p.line("Resolves %s #%d · %s", kind(is), is.Number, is.State)
+		p.line("Resolves %s %s · %s", kind(is), refOf(is.Ref, is.Number), is.State)
 		p.line(indent+"%s", is.Title)
 		p.line(indent+"%s", is.URL)
 		if body := excerpt(is.Body, excerptLines, opt.Full); body != "" {
@@ -136,7 +140,7 @@ func Text(w io.Writer, s *story.Story, opt Options) error {
 			p.line("Mentioned")
 			first = false
 		}
-		p.line(indent+"#%-5d %s (%s %s)", is.Number, is.Title, kind(is), is.State)
+		p.line(indent+"%-6s %s (%s %s)", refOf(is.Ref, is.Number), is.Title, kind(is), is.State)
 	}
 
 	if len(s.Notes) > 0 {
@@ -149,10 +153,21 @@ func Text(w io.Writer, s *story.Story, opt Options) error {
 }
 
 func kind(is story.LinkedIssue) string {
-	if is.IsPullRequest {
+	switch {
+	case is.IsPullRequest && strings.HasPrefix(is.Ref, "!"):
+		return "merge request"
+	case is.IsPullRequest:
 		return "pull request"
 	}
 	return "issue"
+}
+
+// refOf is how the host writes a number: ref, or #n where unknown.
+func refOf(ref string, n int) string {
+	if ref == "" {
+		return fmt.Sprintf("#%d", n)
+	}
+	return ref
 }
 
 type printer struct {

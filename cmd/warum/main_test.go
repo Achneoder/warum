@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Achneoder/warum/internal/forge"
 	"github.com/Achneoder/warum/internal/gittest"
 	"github.com/Achneoder/warum/internal/history"
 )
@@ -90,12 +91,50 @@ func TestNewProviderNeverUsesTheTokenForOtherHosts(t *testing.T) {
 	for _, url := range []string{
 		"https://evil.example/acme/shop.git",
 		"https://github.com.evil.example/acme/shop.git",
-		"git@gitlab.com:acme/shop.git",
+		"git@gitlab.example.com:acme/shop.git",
 	} {
 		r.Git("remote", "set-url", "origin", url)
 		if p, notes := newProvider(context.Background(), g, true); p != nil || len(notes) != 1 {
 			t.Errorf("remote %s: provider = %v, notes = %v", url, p, notes)
 		}
+	}
+}
+
+func TestGitLabInstancesAreThoseTheUserNamed(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a", "a")
+	r.Commit("init")
+	g, err := history.Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isGitLab := func(url string) bool {
+		r.Git("remote", "set-url", "origin", url)
+		p, _ := newProvider(context.Background(), g, true)
+		_, ok := p.(*forge.GitLab)
+		return ok
+	}
+	r.Git("remote", "add", "origin", "https://gitlab.com/acme/shop.git")
+	if !isGitLab("git@gitlab.com:acme/backend/shop.git") {
+		t.Error("gitlab.com is not served by GitLab")
+	}
+	// A repository's own configuration travels with it: it cannot name a
+	// host to send a token to.
+	t.Chdir(r.Dir)
+	r.Git("config", "warum.gitlab", "git.example.com")
+	if isGitLab("https://git.example.com/acme/shop.git") {
+		t.Error("a repository named its own GitLab instance")
+	}
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(global, []byte("[warum]\n\tgitlab = git.example.com\n\tgitlab = -evil\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	if !isGitLab("https://git.example.com/acme/shop.git") {
+		t.Error("an instance the user named is not served by GitLab")
+	}
+	if isGitLab("https://git.example.com.evil.example/acme/shop.git") {
+		t.Error("a look-alike host is served by GitLab")
 	}
 }
 

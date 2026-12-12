@@ -5,6 +5,7 @@ package forge
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -14,7 +15,9 @@ var ErrNotFound = errors.New("not found")
 
 // PullRequest is a pull (or merge) request.
 type PullRequest struct {
-	Number   int        `json:"number"`
+	Number int `json:"number"`
+	// Ref is how people write it on the host: #12, or !12 on GitLab.
+	Ref      string     `json:"ref"`
 	Title    string     `json:"title"`
 	Body     string     `json:"body,omitempty"`
 	URL      string     `json:"url"`
@@ -22,6 +25,9 @@ type PullRequest struct {
 	Author   string     `json:"author,omitempty"`
 	MergedAt *time.Time `json:"merged_at,omitempty"`
 }
+
+// IsMergeRequest reports whether the host calls it a merge request.
+func (p PullRequest) IsMergeRequest() bool { return strings.HasPrefix(p.Ref, "!") }
 
 // ReviewComment is a comment on a line of a pull request's diff.
 type ReviewComment struct {
@@ -51,7 +57,10 @@ type ReviewComment struct {
 
 // Issue is an issue, or a pull request referenced like one.
 type Issue struct {
-	Number        int    `json:"number"`
+	Number int `json:"number"`
+	// Ref is how people write it on the host: #12, or !12 for a GitLab
+	// merge request.
+	Ref           string `json:"ref"`
 	Title         string `json:"title"`
 	Body          string `json:"body,omitempty"`
 	URL           string `json:"url"`
@@ -61,10 +70,23 @@ type Issue struct {
 
 // Provider is a code host scoped to exactly one repository. Implementations
 // must never return data from any other repository.
+//
+// Pull requests are GitLab's merge requests; their numbers are the ones
+// people write (GitLab's iid).
 type Provider interface {
 	Repo() Repo
 	PullRequestsForCommit(ctx context.Context, sha string) ([]PullRequest, error)
 	PullRequest(ctx context.Context, number int) (*PullRequest, error)
+	// ReviewComments lists the comments on lines of a pull request. A host
+	// that shows no diff hunk leaves DiffHunk empty.
 	ReviewComments(ctx context.Context, number int) ([]ReviewComment, error)
 	Issue(ctx context.Context, number int) (*Issue, error)
+	// Refs lists the references in text that point into the repository,
+	// in the host's syntax.
+	Refs(text string) []Ref
+	// PullNumberFromCommit recognises the pull request a merge or squash
+	// commit names in its message, as the host writes it.
+	PullNumberFromCommit(subject, message string) (int, bool)
+	// CommitURL is the web page of a commit.
+	CommitURL(sha string) string
 }

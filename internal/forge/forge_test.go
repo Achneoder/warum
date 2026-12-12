@@ -74,7 +74,7 @@ func TestFindRefsOnlyReturnsReferencesIntoTheSameRepository(t *testing.T) {
 		"Resolves: #12",
 	}, "\n")
 	got := FindRefs(text, repo)
-	want := []Ref{{398, true}, {12, true}, {55, false}, {77, false}}
+	want := []Ref{{398, true, 0}, {12, true, 0}, {55, false, 0}, {77, false, 0}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("FindRefs = %v\nwant       %v", got, want)
 	}

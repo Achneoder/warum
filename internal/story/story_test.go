@@ -24,6 +24,8 @@ type fakeProvider struct {
 	issues   map[int]*forge.Issue
 	issueErr error
 	asked    []int
+	// syntax, if set, reads references (e.g. GitLab's); else GitHub's.
+	syntax forge.Provider
 }
 
 func (f *fakeProvider) Repo() forge.Repo { return f.repo }
@@ -241,5 +243,38 @@ func TestBuildMatchesReviewsOnTheLineAsThePullRequestLeftIt(t *testing.T) {
 	s := Build(context.Background(), tr, p)
 	if len(s.Discussion) != 1 || s.Discussion[0].Match != "on this line" {
 		t.Errorf("discussion = %+v", s.Discussion)
+	}
+}
+
+func (f *fakeProvider) Refs(text string) []forge.Ref {
+	if f.syntax != nil {
+		return f.syntax.Refs(text)
+	}
+	return forge.FindRefs(text, f.repo)
+}
+func (f *fakeProvider) PullNumberFromCommit(subject, _ string) (int, bool) {
+	return forge.PullNumberFromSubject(subject)
+}
+func (f *fakeProvider) CommitURL(sha string) string {
+	return "https://github.com/" + f.repo.String() + "/commit/" + sha
+}
+
+func TestBuildTellsMergeRequestsFromIssuesWhereTheHostDoes(t *testing.T) {
+	gl, err := forge.NewGitLab(forge.GitLabConfig{Repo: forge.Repo{Host: "gitlab.com", Owner: "acme", Name: "shop"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr := forge.PullRequest{Number: 100, Body: "Closes #100. Follows !7, see !100."}
+	p := &fakeProvider{repo: shop, syntax: gl, prs: []forge.PullRequest{mr},
+		pulls:  map[int]*forge.PullRequest{100: &mr, 7: {Number: 7, Title: "Earlier", State: "merged", URL: "https://gitlab.com/acme/shop/-/merge_requests/7"}},
+		issues: map[int]*forge.Issue{100: {Number: 100, Title: "Totals are off"}}}
+	s := Build(context.Background(), traced("x", ""), p)
+	// Issue #100 is not merge request !100; !100 is this one.
+	if len(p.asked) != 1 || p.asked[0] != 100 {
+		t.Errorf("issues asked: %v", p.asked)
+	}
+	if len(s.Issues) != 2 || s.Issues[0].Title != "Totals are off" || !s.Issues[0].Closes ||
+		s.Issues[1].Title != "Earlier" || !s.Issues[1].IsPullRequest || s.Issues[1].State != "closed" {
+		t.Errorf("issues = %+v", s.Issues)
 	}
 }

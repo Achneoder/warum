@@ -81,9 +81,9 @@ A single binary, `warum`, with three faces over one core:
 ```
 
 - **history**: wraps the `git` CLI (see [ADR 0005](adr/0005-use-the-git-cli.md)).
-- **forge**: maps commits to pull requests, review comments and issues. GitHub first,
-  behind an interface so GitLab, Gitea and others can follow. Auth reuses what is already
-  there (`gh auth token`, `GITHUB_TOKEN`). Without a token or network, `warum` degrades to
+- **forge**: maps commits to pull requests, review comments and issues. GitHub and
+  GitLab (ADR 0014), behind an interface so Gitea and others can follow. Auth reuses
+  what is already there (`gh auth token`, `GITHUB_TOKEN`, `glab`, `GITLAB_TOKEN`). Without a token or network, `warum` degrades to
   git-only answers instead of failing.
 - **knowledge**: reads and writes confirmed rationale in `.warum/`
   ([ADR 0004](adr/0004-store-knowledge-as-files-in-the-repository.md)).
