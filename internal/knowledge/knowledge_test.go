@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -349,5 +350,41 @@ func TestNewIDsAreValidAndDistinct(t *testing.T) {
 			t.Fatalf("bad or repeated id %q", id)
 		}
 		seen[id] = true
+	}
+}
+
+func TestAnchorPrefersItsOwnCopyOfARepeatedLine(t *testing.T) {
+	// "return nil" appears twice. After lines are inserted above both, the
+	// anchored copy must be followed through history, not the copy nearest
+	// the old line number.
+	r := gittest.New(t)
+	code := []string{"func a() error {", "\tlog()", "\treturn nil", "}", "", "func b() error {", "\tflush()", "", "\treturn nil", "}"}
+	r.Write("x.go", code...)
+	commit := r.Commit("x")
+	g, _ := history.Open(context.Background(), r.Dir)
+	s := &Store{Root: r.Dir, Git: g}
+	a := Anchor{Path: "x.go", Start: 9, End: 9, Fingerprint: Fingerprint(code[8:9]), Commit: commit}
+	inserted := make([]string, 20)
+	for i := range inserted {
+		inserted[i] = fmt.Sprintf("// line %d", i)
+	}
+	r.Write("x.go", append(inserted, code...)...)
+	if l := resolve(t, s, a); l.State != Current || l.Start != 29 {
+		t.Errorf("location = %+v, want the anchored copy at line 29", l)
+	}
+}
+
+func TestAnchorWithAnUnknownCommitIsFoundByContent(t *testing.T) {
+	// After a squash merge the anchor's commit may not exist in this clone.
+	r, s, a := anchorFixture(t)
+	a.Commit = strings.Repeat("ab", 20)
+	r.Write("src/billing.ts",
+		"// Billing.",
+		"export function total(items) {",
+		`  // round per line, like the tax authority`,
+		`  return items.reduce((s, i) => s + round(i, "line"), 0);`,
+		"}")
+	if l := resolve(t, s, a); l.State != Current || l.Start != 3 {
+		t.Errorf("location = %+v", l)
 	}
 }
