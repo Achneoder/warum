@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -65,7 +66,24 @@ func readOnly() *mcp.Annotations {
 	return &mcp.Annotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: true}
 }
 
+// mcpTools returns the tools, with every error cleaned and bounded like a
+// result: errors can quote agent input and repository content.
 func mcpTools(g *history.Git, offline bool) []mcp.Tool {
+	tools := toolDefinitions(g, offline)
+	for i := range tools {
+		call := tools[i].Call
+		tools[i].Call = func(ctx context.Context, raw json.RawMessage) (string, error) {
+			out, err := call(ctx, raw)
+			if err != nil {
+				return "", errors.New(limit(render.Sanitize(err.Error())))
+			}
+			return out, nil
+		}
+	}
+	return tools
+}
+
+func toolDefinitions(g *history.Git, offline bool) []mcp.Tool {
 	return []mcp.Tool{
 		{
 			Name:  "reasons_in_range",
@@ -223,19 +241,29 @@ func formatReasons(rel string, start, end int, matches []knowledge.Match, invali
 }
 
 // repoPath turns an agent-supplied path into a path relative to the root of
-// the server's repository, refusing anything outside it, including other
-// repositories elsewhere on the machine.
+// the server's repository. It accepts relative paths and absolute ones under
+// the root, and refuses anything else: "..", .git, other repositories, and
+// symbolic links on the way, which could lead anywhere.
 func repoPath(ctx context.Context, g *history.Git, p string) (string, error) {
 	if strings.TrimSpace(p) == "" {
 		return "", errors.New("path is required")
 	}
-	full := p
-	if !filepath.IsAbs(full) {
-		full = filepath.Join(g.Root, filepath.FromSlash(p))
+	refuse := fmt.Errorf("%s is not a file in this repository; give a path relative to its root", p)
+	rel := p
+	if filepath.IsAbs(p) {
+		r, err := filepath.Rel(g.Root, p)
+		if err != nil {
+			return "", refuse
+		}
+		rel = r
 	}
-	found, rel, err := locate(ctx, full)
-	if err != nil || !sameDir(found.Root, g.Root) {
-		return "", fmt.Errorf("%s is not inside this repository", p)
+	rel = path.Clean(filepath.ToSlash(rel))
+	if !knowledge.ValidPath(rel) {
+		return "", refuse
+	}
+	found, got, err := locate(ctx, filepath.Join(g.Root, filepath.FromSlash(rel)))
+	if err != nil || !sameDir(found.Root, g.Root) || got != rel {
+		return "", refuse // got differs when a symbolic link redirected the path
 	}
 	return rel, nil
 }

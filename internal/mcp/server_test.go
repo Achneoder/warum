@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 func serve(t *testing.T, s *Server, lines ...string) []map[string]any {
@@ -106,4 +108,36 @@ func TestOversizedMessagesStopTheServerInsteadOfBuffering(t *testing.T) {
 	if err := testServer().Serve(context.Background(), strings.NewReader(huge+"\n"), &out); err == nil {
 		t.Error("an oversized message was accepted")
 	}
+}
+
+func TestServeStopsWhenCancelledWhileIdle(t *testing.T) {
+	// The client keeps standard input open and sends nothing.
+	in, w := io.Pipe()
+	defer func() { _ = w.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- testServer().Serve(ctx, in, io.Discard) }()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Serve = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve kept waiting for input after cancellation")
+	}
+}
+
+func TestUnknownMethodNamesAreBoundedInErrors(t *testing.T) {
+	long := strings.Repeat("x", 10000) + "\x1b[31m"
+	msgs := serve(t, testServer(), `{"jsonrpc":"2.0","id":1,"method":`+strconvQuote(long)+`}`)
+	msg := msgs[0]["error"].(map[string]any)["message"].(string)
+	if len(msg) > 200 || strings.ContainsRune(msg, 0x1b) {
+		t.Errorf("error message is %d bytes: %.80q", len(msg), msg)
+	}
+}
+
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

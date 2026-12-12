@@ -75,25 +75,41 @@ type rpcError struct {
 }
 
 // Serve reads requests from in and writes responses to out until in ends
-// or ctx is cancelled. Requests are handled one at a time.
+// or ctx is cancelled, even while waiting for input. Requests are handled
+// one at a time.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	s.out = json.NewEncoder(out)
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 0, 64*1024), maxMessageSize)
-	for sc.Scan() {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	lines := make(chan []byte)
+	readErr := make(chan error, 1)
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(in)
+		sc.Buffer(make([]byte, 0, 64*1024), maxMessageSize)
+		for sc.Scan() {
+			select {
+			case lines <- append([]byte(nil), sc.Bytes()...):
+			case <-ctx.Done():
+				return
+			}
 		}
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
+		readErr <- sc.Err()
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err() // the reader may stay blocked on in; the process is ending
+		case line, ok := <-lines:
+			if !ok {
+				if err := <-readErr; err != nil && !errors.Is(err, io.EOF) {
+					return err
+				}
+				return ctx.Err()
+			}
+			if len(line) > 0 {
+				s.handle(ctx, line)
+			}
 		}
-		s.handle(ctx, line)
 	}
-	if err := sc.Err(); err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-	return nil
 }
 
 func (s *Server) handle(ctx context.Context, line []byte) {
@@ -160,9 +176,9 @@ func (s *Server) dispatch(ctx context.Context, req request) (any, *rpcError) {
 			}
 			return toolResult(text, false), nil
 		}
-		return nil, &rpcError{codeInvalidParams, fmt.Sprintf("unknown tool %q", p.Name)}
+		return nil, &rpcError{codeInvalidParams, fmt.Sprintf("unknown tool %.100q", p.Name)}
 	default:
-		return nil, &rpcError{codeMethodNotFound, "method not found: " + req.Method}
+		return nil, &rpcError{codeMethodNotFound, fmt.Sprintf("method not found: %.100q", req.Method)}
 	}
 }
 

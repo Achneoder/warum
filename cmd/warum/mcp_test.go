@@ -165,3 +165,40 @@ func quoteJSON(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+func TestToolPathsAreRelativeOrInsideTheRepository(t *testing.T) {
+	r := billingRepo(t)
+	ts := tools(t, r)
+	for _, p := range []string{"src/billing.ts", "./src/billing.ts", filepath.Join(r.Dir, "src", "billing.ts")} {
+		if _, err := call(t, ts["reasons_in_range"], `{"path":`+quoteJSON(p)+`,"start":1}`); err != nil {
+			t.Errorf("%s refused: %v", p, err)
+		}
+	}
+	refused := []string{".git/config", "src/../.git/HEAD"}
+	if runtime.GOOS != "windows" {
+		// A link inside the repository may not redirect to other files,
+		// even inside it.
+		if err := os.Symlink("src", filepath.Join(r.Dir, "srclink")); err != nil {
+			t.Fatal(err)
+		}
+		refused = append(refused, "srclink/billing.ts")
+	}
+	for _, p := range refused {
+		if _, err := call(t, ts["reasons_in_range"], `{"path":`+quoteJSON(p)+`,"start":1}`); err == nil {
+			t.Errorf("%s accepted", p)
+		}
+	}
+}
+
+func TestToolErrorsAreSanitizedAndBounded(t *testing.T) {
+	r := billingRepo(t)
+	ts := tools(t, r)
+	p := "\x1b]52;c;bad\x07\u202e" + strings.Repeat("a/", 50000) + "x.ts"
+	_, err := call(t, ts["why_line"], `{"path":`+quoteJSON(p)+`,"line":1}`)
+	if err == nil {
+		t.Fatal("accepted")
+	}
+	if msg := err.Error(); len(msg) > maxToolOutput+100 || strings.ContainsAny(msg, "\x1b\x07\u202e") {
+		t.Errorf("error is %d bytes and starts %.60q", len(msg), msg)
+	}
+}
