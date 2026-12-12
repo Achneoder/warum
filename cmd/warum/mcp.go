@@ -46,17 +46,17 @@ func runMCP(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum mcp:", err)
+		printErr(stderr, "warum mcp:", err)
 		return 1
 	}
 	g, err := history.Open(ctx, cwd)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "warum mcp: start it inside a git repository:", err)
+		printErr(stderr, "warum mcp: start it inside a git repository:", err)
 		return 1
 	}
 	srv := &mcp.Server{Name: "warum", Version: buildVersion(), Instructions: mcpInstructions, Tools: mcpTools(g, *offline)}
 	if err := srv.Serve(ctx, mcpStdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
-		_, _ = fmt.Fprintln(stderr, "warum mcp:", err)
+		printErr(stderr, "warum mcp:", err)
 		return 1
 	}
 	return 0
