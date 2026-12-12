@@ -169,7 +169,10 @@ func locate(ctx context.Context, path string) (*history.Git, string, error) {
 	}
 	// With --rev the file's directory may no longer exist; open the
 	// repository from the nearest directory that does and keep the rest.
-	existing, missing := filepath.Dir(abs), ""
+	if len(abs) > maxPathLen {
+		return nil, "", fmt.Errorf("path is longer than %d bytes", maxPathLen)
+	}
+	existing := filepath.Dir(abs)
 	for {
 		if fi, err := os.Stat(existing); err == nil && fi.IsDir() {
 			break
@@ -178,8 +181,11 @@ func locate(ctx context.Context, path string) (*history.Git, string, error) {
 		if parent == existing {
 			break
 		}
-		missing = filepath.Join(filepath.Base(existing), missing)
 		existing = parent
+	}
+	missing, err := filepath.Rel(existing, filepath.Dir(abs))
+	if err != nil {
+		return nil, "", err
 	}
 	if resolved, err := filepath.EvalSymlinks(existing); err == nil {
 		existing = resolved
@@ -202,6 +208,10 @@ func locate(ctx context.Context, path string) (*history.Git, string, error) {
 	}
 	return g, filepath.ToSlash(rel), nil
 }
+
+// maxPathLen bounds the paths locate walks up from; no file system accepts
+// longer ones.
+const maxPathLen = 4096
 
 // parseTarget splits "<path>:<line>".
 func parseTarget(s string) (string, int, error) {
