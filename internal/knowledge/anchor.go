@@ -62,39 +62,49 @@ type Source interface {
 // Resolve finds where an anchor's lines are now:
 //
 //  1. at the recorded place, unchanged (modulo formatting);
-//  2. elsewhere in the same file, unchanged (moved within the file);
-//  3. following the recorded commit's diff to now: at their new place and
-//     path if unchanged (shifted, file renamed), or marked Changed if the
-//     lines themselves were edited;
+//  2. following the recorded commit's diff to now: at their new place and
+//     path if unchanged (shifted, file renamed, moved nearby), or marked
+//     Changed if the lines themselves were edited;
+//  3. without usable history, elsewhere in the same file by content;
 //  4. otherwise Lost.
+//
+// The diff comes before a search by content because a line may occur more
+// than once: the copy the record is about is the one history leads to.
 func Resolve(ctx context.Context, a Anchor, src Source) Location {
 	n := a.End - a.Start + 1
-	if lines, ok := src.Lines(a.Path); ok {
+	lines, haveLines := src.Lines(a.Path)
+	if haveLines && a.End <= len(lines) && Fingerprint(lines[a.Start-1:a.End]) == a.Fingerprint {
+		return Location{State: Current, Path: a.Path, Start: a.Start, End: a.End}
+	}
+	if a.Commit != "" {
+		if diffs, err := src.Changes(ctx, a.Commit); err == nil {
+			newPath, start, end, ok := mapRange(diffs, a.Path, a.Start, a.End)
+			if !ok {
+				// Deleted where they were; maybe moved within the file.
+				if haveLines {
+					if at := find(lines, n, a.Fingerprint, a.Start); at > 0 {
+						return Location{State: Current, Path: a.Path, Start: at, End: at + n - 1}
+					}
+				}
+				return Location{State: Lost}
+			}
+			if newLines, ok := src.Lines(newPath); ok {
+				if at := find(newLines, n, a.Fingerprint, start); at > 0 {
+					return Location{State: Current, Path: newPath, Start: at, End: at + n - 1}
+				}
+			}
+			// Some of the lines were edited: the reason may be stale.
+			return Location{State: Changed, Path: newPath, Start: start, End: end}
+		}
+		// The commit is unknown here (e.g. squash-merged away): fall back
+		// to the content.
+	}
+	if haveLines {
 		if at := find(lines, n, a.Fingerprint, a.Start); at > 0 {
 			return Location{State: Current, Path: a.Path, Start: at, End: at + n - 1}
 		}
 	}
-	if a.Commit == "" {
-		return Location{State: Lost}
-	}
-	diffs, err := src.Changes(ctx, a.Commit)
-	if err != nil {
-		return Location{State: Lost}
-	}
-	newPath, start, end, ok := mapRange(diffs, a.Path, a.Start, a.End)
-	if !ok {
-		return Location{State: Lost}
-	}
-	if newPath != a.Path {
-		if lines, ok := src.Lines(newPath); ok {
-			if at := find(lines, n, a.Fingerprint, start); at > 0 {
-				return Location{State: Current, Path: newPath, Start: at, End: at + n - 1}
-			}
-		}
-	}
-	// Some of the lines were edited (or no longer match for a reason the
-	// diff cannot show): the reason may be stale.
-	return Location{State: Changed, Path: newPath, Start: start, End: end}
+	return Location{State: Lost}
 }
 
 // find returns the 1-based start of an n-line window of lines whose
