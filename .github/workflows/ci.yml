@@ -39,3 +39,19 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.5
+
+  guard:
+    name: Recorded reasons
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: warum check
+        run: go run ./cmd/warum check "origin/$BASE"
+        env:
+          BASE: ${{ github.base_ref }}

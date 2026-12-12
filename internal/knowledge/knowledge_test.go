@@ -353,6 +353,95 @@ func TestNewIDsAreValidAndDistinct(t *testing.T) {
 	}
 }
 
+func TestUpdateReplacesOnlyRegularRecordFiles(t *testing.T) {
+	r := gittest.New(t)
+	s := &Store{Root: r.Dir}
+	rec := sample()
+	if _, err := s.Update(rec); err == nil {
+		t.Error("Update created a record that did not exist")
+	}
+	if _, err := s.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	rec.Body = "changed"
+	if _, err := s.Update(rec); err != nil {
+		t.Fatal(err)
+	}
+	records, _, _ := s.Load()
+	if len(records) != 1 || records[0].Body != "changed" {
+		t.Errorf("records = %+v", records)
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(r.Dir, Dir, rec.ID+".md")
+	_ = os.Remove(file)
+	if err := os.Symlink(outside, file); err != nil {
+		t.Skip("symlinks not supported:", err)
+	}
+	if _, err := s.Update(rec); err == nil {
+		t.Error("Update wrote through a symbolic link")
+	}
+	if data, _ := os.ReadFile(outside); string(data) != "keep\n" {
+		t.Error("file outside the repository changed")
+	}
+}
+
+func TestLoadAtReadsRecordsOfACommit(t *testing.T) {
+	r := gittest.New(t)
+	ctx := context.Background()
+	g, _ := history.Open(ctx, r.Dir)
+	r.Write("a.txt", "x")
+	if _, err := (&Store{Root: r.Dir}).Save(sample()); err != nil {
+		t.Fatal(err)
+	}
+	r.Write(".warum/README.md", "not a record")
+	r.Write(".warum/sub/nestedzz.md", "not read")
+	r.Write(".warum/badbadzz.md", "garbage")
+	sha := r.Commit("records")
+	r.Remove(".warum/" + sample().ID + ".md") // gone from the work tree only
+
+	records, invalid, err := LoadAt(ctx, g, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].ID != sample().ID {
+		t.Errorf("records = %+v", records)
+	}
+	if len(invalid) != 1 || invalid[0].File != ".warum/badbadzz.md" {
+		t.Errorf("invalid = %+v", invalid)
+	}
+}
+
+func TestRevSourceReadsCommitsAndTheIndex(t *testing.T) {
+	r := gittest.New(t)
+	ctx := context.Background()
+	g, _ := history.Open(ctx, r.Dir)
+	r.Write("pay.txt", "committed")
+	sha := r.Commit("pay")
+	r.Write("pay.txt", "staged")
+	r.Git("add", "pay.txt")
+	r.Write("pay.txt", "work tree")
+
+	for rev, want := range map[string]string{sha: "committed", history.Index: "staged"} {
+		lines, ok := (&RevSource{Git: g, Rev: rev}).Lines("pay.txt")
+		if !ok || len(lines) != 1 || lines[0] != want {
+			t.Errorf("%s: lines = %q, %v; want %q", rev, lines, ok, want)
+		}
+	}
+	src := &RevSource{Git: g, Rev: sha}
+	for _, p := range []string{"../etc/passwd", "/etc/passwd", "missing"} {
+		if _, ok := src.Lines(p); ok {
+			t.Errorf("%s readable", p)
+		}
+	}
+	if _, ok := (&RevSource{Git: g, Rev: "HEAD"}).Lines("pay.txt"); ok {
+		t.Error("symbolic revision accepted; callers must resolve it")
+	}
+}
+
 func TestAnchorPrefersItsOwnCopyOfARepeatedLine(t *testing.T) {
 	// "return nil" appears twice. After lines are inserted above both, the
 	// anchored copy must be followed through history, not the copy nearest
@@ -422,6 +511,24 @@ func TestAnEditedAnchorIsNotHiddenByAnUntouchedCopy(t *testing.T) {
 	r.Write("x.go", edited...)
 	if l := resolve(t, s, a); l.State != Changed || l.Start != 6 {
 		t.Errorf("location = %+v, want line 6 reported as changed", l)
+	}
+}
+
+func TestUpdateRefusesARecordItWouldNotLoadAndKeepsTheOld(t *testing.T) {
+	r := gittest.New(t)
+	s := &Store{Root: r.Dir}
+	rec := sample()
+	if _, err := s.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	big := *rec
+	big.Body = strings.Repeat("Because. ", maxRecordSize/9+1)
+	if _, err := s.Update(&big); err == nil {
+		t.Fatal("updated to an oversized record")
+	}
+	records, _, _ := s.Load()
+	if len(records) != 1 || records[0].Body != rec.Body {
+		t.Errorf("the existing record was damaged: %+v", records)
 	}
 }
 

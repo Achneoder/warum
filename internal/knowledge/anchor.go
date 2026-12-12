@@ -217,3 +217,14 @@ func mapLine(hunks []history.Hunk, line int) (int, bool) {
 	}
 	return line + offset, true
 }
+
+// Count returns how many n-line windows of lines have fingerprint fp.
+func Count(lines []string, n int, fp string) int {
+	c := 0
+	for i := 0; n > 0 && i+n <= len(lines); i++ {
+		if Fingerprint(lines[i:i+n]) == fp {
+			c++
+		}
+	}
+	return c
+}

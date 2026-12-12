@@ -62,7 +62,7 @@ func (s *Store) Load() ([]*Record, []Invalid, error) {
 	)
 	for _, e := range entries {
 		name := e.Name()
-		if !strings.HasSuffix(name, ".md") || strings.HasPrefix(name, ".") || strings.EqualFold(name, "README.md") {
+		if !isRecordName(name) {
 			continue
 		}
 		rel := path.Join(Dir, name)
@@ -79,19 +79,34 @@ func (s *Store) Load() ([]*Record, []Invalid, error) {
 			invalid = append(invalid, Invalid{File: rel, Err: err})
 			continue
 		}
-		r, err := Parse(data)
+		r, err := parseFile(name, data)
 		if err != nil {
 			invalid = append(invalid, Invalid{File: rel, Err: err})
-			continue
-		}
-		if name != r.ID+".md" {
-			invalid = append(invalid, Invalid{File: rel, Err: fmt.Errorf("file name does not match id %q", r.ID)})
 			continue
 		}
 		records = append(records, r)
 	}
 	sort.Slice(records, func(i, j int) bool { return records[i].ID < records[j].ID })
 	return records, invalid, nil
+}
+
+// isRecordName reports whether a file name in Dir is meant to be a record.
+func isRecordName(name string) bool {
+	return strings.HasSuffix(name, ".md") && !strings.HasPrefix(name, ".") && !strings.EqualFold(name, "README.md")
+}
+
+// File returns the path of a record's file relative to the repository root.
+func File(id string) string { return path.Join(Dir, id+".md") }
+
+func parseFile(name string, data []byte) (*Record, error) {
+	r, err := Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	if name != r.ID+".md" {
+		return nil, fmt.Errorf("file name does not match id %q", r.ID)
+	}
+	return r, nil
 }
 
 // errTooLarge refuses a record that Load would skip.
@@ -115,6 +130,31 @@ func (s *Store) Save(r *Record) (string, error) {
 	}
 	rel := path.Join(Dir, r.ID+".md")
 	f, err := os.OpenFile(filepath.Join(dir, r.ID+".md"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // as above
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return "", err
+	}
+	return rel, f.Close()
+}
+
+// Update replaces the file of an existing record.
+func (s *Store) Update(r *Record) (string, error) {
+	if err := r.Validate(); err != nil {
+		return "", err
+	}
+	rel := File(r.ID)
+	full := filepath.Join(s.Root, filepath.FromSlash(rel))
+	if !insideWithoutLinks(s.Root, full) {
+		return "", fmt.Errorf("%s is not a regular file inside the repository", rel)
+	}
+	data := Format(r)
+	if len(data) > maxRecordSize {
+		return "", errTooLarge
+	}
+	f, err := os.OpenFile(full, os.O_WRONLY|os.O_TRUNC, 0) //nolint:gosec // checked above
 	if err != nil {
 		return "", err
 	}
@@ -149,12 +189,7 @@ func (s *Store) Lines(p string) ([]string, bool) {
 	if err != nil {
 		return nil, false
 	}
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	text = strings.TrimSuffix(text, "\n")
-	if text == "" {
-		return nil, true
-	}
-	return strings.Split(text, "\n"), true
+	return splitLines(string(data)), true
 }
 
 // Changes implements Source.

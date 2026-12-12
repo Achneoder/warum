@@ -1,6 +1,6 @@
 # warum: Concept
 
-Status: draft · Last updated: 2026-12-11 · Stages 1–3 implemented
+Status: draft · Last updated: 2026-12-11 · Stages 1–4 implemented
 
 ## 1. Problem
 
