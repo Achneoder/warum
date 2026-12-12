@@ -303,12 +303,31 @@ func TestTheStoryIsToldFromThePullRequestThatBroughtTheCommitInNotTheRelease(t *
 func TestACommitThatNamesItsPullRequestIsToldFromIt(t *testing.T) {
 	p := releaseAndFeature()
 	p.prs = p.prs[:1] // a squash commit: only the release contains it
+	p.pulls[695].MergeCommit = sha
 	s := Build(context.Background(), traced("fix: reset the sub status (#695)", ""), p)
 	if s.PullRequest == nil || s.PullRequest.Number != 695 {
 		t.Errorf("pull request = %+v, want the one the commit names", s.PullRequest)
 	}
 	if p.listed != 0 {
-		t.Errorf("listed the commit's pull requests %d times although it names its own", p.listed)
+		t.Errorf("listed the commit's pull requests %d times although it was merged with the one it names", p.listed)
+	}
+}
+
+func TestACommitNamingAnEarlierPullRequestIsNotToldFromIt(t *testing.T) {
+	p := releaseAndFeature()
+	earlier := forge.PullRequest{Number: 12, Title: "feat: rounding", State: "merged", MergeCommit: "1111111111111111111111111111111111111111"}
+	p.pulls[12] = &earlier
+	s := Build(context.Background(), traced("fix: follow-up to rounding (#12)", ""), p)
+	if s.PullRequest == nil || s.PullRequest.Number != 695 {
+		t.Errorf("pull request = %+v; a pull request the host does not relate to the commit was taken from its message", s.PullRequest)
+	}
+}
+
+func TestACommitNamingOneOfItsPullRequestsIsToldFromIt(t *testing.T) {
+	p := releaseAndFeature()
+	s := Build(context.Background(), traced("chore: release (#697)", ""), p)
+	if s.PullRequest == nil || s.PullRequest.Number != 697 || p.listed != 1 {
+		t.Errorf("pull request = %+v, listed %d", s.PullRequest, p.listed)
 	}
 }
 

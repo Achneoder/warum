@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -129,27 +130,37 @@ func Build(ctx context.Context, tr *trace.Result, p forge.Provider) *Story {
 func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commit, originContent string) {
 	// A commit that names its pull request (a squash merge's "(#12)", a
 	// merge commit) was made by it: that is where it was reviewed, even if
-	// a later release or integration pull request also contains it.
-	var pr *forge.PullRequest
+	// a later release or integration pull request also contains it. The
+	// message alone does not prove it (a follow-up commit may name an
+	// earlier pull request), so the host must confirm it: as the commit
+	// the pull request was merged with, or among the commit's pull requests.
+	var named *forge.PullRequest
 	if n, ok := p.PullNumberFromCommit(c.Subject, c.Message()); ok {
 		if got, err := p.PullRequest(ctx, n); err == nil {
-			pr = got
+			named = got
 		} else if !errors.Is(err, forge.ErrNotFound) {
 			s.Notes = append(s.Notes, "Could not fetch pull request: "+err.Error())
 		}
 	}
-	if pr == nil {
+	pr := named
+	if named == nil || named.MergeCommit != c.SHA {
 		prs, err := p.PullRequestsForCommit(ctx, c.SHA)
 		if err != nil {
 			s.Notes = append(s.Notes, "Could not look up pull requests: "+err.Error())
 			return
 		}
-		pr = pickPullRequest(prs)
-		if pr != nil {
-			// Which pull request merged a commit is cached for long; its
-			// title and description are not, so fetch them as they read now.
-			if fresh, err := p.PullRequest(ctx, pr.Number); err == nil {
-				pr = fresh
+		switch {
+		case named != nil && (len(prs) == 0 || slices.ContainsFunc(prs, func(q forge.PullRequest) bool { return q.Number == named.Number })):
+			// Confirmed, or the host has not indexed the commit yet.
+		default:
+			pr = pickPullRequest(prs)
+			if pr != nil {
+				// Which pull request merged a commit is cached for long;
+				// its title and description are not, so fetch them as
+				// they read now.
+				if fresh, err := p.PullRequest(ctx, pr.Number); err == nil {
+					pr = fresh
+				}
 			}
 		}
 	}
