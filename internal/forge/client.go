@@ -1,0 +1,147 @@
+package forge
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// apiClient reads JSON from the REST API of one code host instance: GitLab
+// and Gitea/Forgejo. It sends the token only to that instance and follows
+// no redirects, which could lead the token elsewhere.
+type apiClient struct {
+	name       string // "GitLab", for messages
+	host       string
+	base       string // the API root
+	authPrefix string // put before the token in Authorization
+	token      string
+	login      string // how to get a token, for messages
+	cache      Cache
+	http       *http.Client
+	userAgent  string
+}
+
+func newAPIClient(name, host, baseOverride, base, authPrefix, token, login string, cache Cache, hc *http.Client, ua string) apiClient {
+	if b := strings.TrimSuffix(baseOverride, "/"); b != "" {
+		base = b
+	}
+	if hc == nil {
+		hc = &http.Client{Timeout: 15 * time.Second}
+	}
+	client := *hc
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if ua == "" {
+		ua = "warum"
+	}
+	return apiClient{name: name, host: host, base: base, authPrefix: authPrefix, token: token, login: login,
+		cache: cache, http: &client, userAgent: ua}
+}
+
+// getJSON fetches path, from the cache when fresh enough, and decodes it
+// into out. With shortIfEmpty, an empty list is cached only briefly.
+func (c *apiClient) getJSON(ctx context.Context, path string, maxAge time.Duration, shortIfEmpty bool, out any) error {
+	key := c.base + path
+	if c.cache != nil {
+		if b, ok := c.cache.Get(key, maxAge); ok && json.Unmarshal(b, out) == nil {
+			return nil
+		}
+		if shortIfEmpty {
+			if b, ok := c.cache.Get(key+"#empty", ttlPullsEmpty); ok && json.Unmarshal(b, out) == nil {
+				return nil
+			}
+		}
+	}
+	body, err := c.get(ctx, path)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("%s returned unexpected data for %s: %w", c.name, path, err)
+	}
+	if c.cache != nil {
+		if shortIfEmpty && strings.TrimSpace(string(body)) == "[]" {
+			key += "#empty"
+		}
+		_ = c.cache.Put(key, body)
+	}
+	return nil
+}
+
+// getCached fetches path, cached for maxAge, without decoding it.
+func (c *apiClient) getCached(ctx context.Context, path string, maxAge time.Duration) ([]byte, error) {
+	key := c.base + path
+	if c.cache != nil {
+		if b, ok := c.cache.Get(key, maxAge); ok {
+			return b, nil
+		}
+	}
+	body, err := c.get(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if c.cache != nil {
+		_ = c.cache.Put(key, body)
+	}
+	return body, nil
+}
+
+func (c *apiClient) get(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.userAgent)
+	if c.token != "" {
+		req.Header.Set("Authorization", c.authPrefix+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%s at %s unreachable: %w", c.name, c.host, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusOK {
+		return body, nil
+	}
+	var apiErr struct {
+		Message any    `json:"message"`
+		Error   string `json:"error"`
+	}
+	_ = json.Unmarshal(body, &apiErr)
+	msg := apiErr.Error
+	if s, ok := apiErr.Message.(string); ok {
+		msg = s
+	}
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		if c.token == "" {
+			return nil, fmt.Errorf("%w (private repository? no %s token found: %s)", ErrNotFound, c.name, c.login)
+		}
+		return nil, ErrNotFound
+	case http.StatusUnauthorized:
+		if c.token == "" {
+			// gitlab.com shows merge request discussions only to signed-in
+			// users, even on public projects.
+			return nil, fmt.Errorf("%s answers this only with a token: %s", c.name, c.login)
+		}
+		return nil, fmt.Errorf("%s rejected the token (401); %s", c.name, c.login)
+	case http.StatusForbidden, http.StatusTooManyRequests:
+		if resp.StatusCode == http.StatusTooManyRequests || resp.Header.Get("RateLimit-Remaining") == "0" || resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			return nil, fmt.Errorf("%s rate limit reached", c.name)
+		}
+		return nil, fmt.Errorf("%s refused the request (%d): %s", c.name, resp.StatusCode, msg)
+	default:
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return nil, fmt.Errorf("%s answered with a redirect (%d); is %s a %s instance?", c.name, resp.StatusCode, c.host, c.name)
+		}
+		return nil, fmt.Errorf("%s answered %d: %s", c.name, resp.StatusCode, msg)
+	}
+}

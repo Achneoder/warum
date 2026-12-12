@@ -2,10 +2,7 @@ package forge
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -33,14 +30,10 @@ type GitLabConfig struct {
 
 // GitLab is a Provider for one project on a GitLab instance.
 type GitLab struct {
-	repo      Repo
-	base      string // https://host/api/v4
-	project   string // the project path, escaped as one segment
-	web       string // https://host/group/project
-	token     string
-	cache     Cache
-	http      *http.Client
-	userAgent string
+	apiClient
+	repo    Repo
+	project string // the project path, escaped as one segment
+	web     string // https://host/group/project
 }
 
 var hostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
@@ -66,24 +59,16 @@ func NewGitLab(cfg GitLabConfig) (*GitLab, error) {
 			return nil, fmt.Errorf("invalid repository %q", r)
 		}
 	}
+	login := "set GITLAB_TOKEN or run 'glab auth login'"
+	if r.Host != GitLabHost {
+		login = fmt.Sprintf("run 'glab auth login --hostname %s'", r.Host)
+	}
 	c := &GitLab{
-		repo:      r,
-		base:      strings.TrimSuffix(cfg.BaseURL, "/"),
-		project:   url.PathEscape(r.Owner + "/" + r.Name),
-		web:       "https://" + r.Host + "/" + r.Owner + "/" + r.Name,
-		token:     cfg.Token,
-		cache:     cfg.Cache,
-		http:      cfg.HTTPClient,
-		userAgent: cfg.UserAgent,
-	}
-	if c.base == "" {
-		c.base = "https://" + r.Host + "/api/v4"
-	}
-	if c.http == nil {
-		c.http = &http.Client{Timeout: 15 * time.Second}
-	}
-	if c.userAgent == "" {
-		c.userAgent = "warum"
+		apiClient: newAPIClient("GitLab", r.Host, cfg.BaseURL, "https://"+r.Host+"/api/v4", "Bearer ", cfg.Token, login,
+			cfg.Cache, cfg.HTTPClient, cfg.UserAgent),
+		repo:    r,
+		project: url.PathEscape(r.Owner + "/" + r.Name),
+		web:     "https://" + r.Host + "/" + r.Owner + "/" + r.Name,
 	}
 	return c, nil
 }
@@ -256,19 +241,9 @@ func (c *GitLab) fileAt(ctx context.Context, sha, path string, files map[string]
 	}
 	files[key] = nil
 	api := c.projectPath("/repository/files/" + url.PathEscape(path) + "/raw?ref=" + sha)
-	body, ok := []byte(nil), false
-	if c.cache != nil {
-		body, ok = c.cache.Get(c.base+api, ttlPullsFound)
-	}
-	if !ok {
-		b, err := c.get(ctx, api)
-		if err != nil {
-			return nil
-		}
-		body = b
-		if c.cache != nil {
-			_ = c.cache.Put(c.base+api, body)
-		}
+	body, err := c.getCached(ctx, api, ttlPullsFound)
+	if err != nil {
+		return nil
 	}
 	lines := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
 	for i, l := range lines {
@@ -421,97 +396,3 @@ func (c *GitLab) PullNumberFromCommit(_, message string) (int, bool) {
 }
 
 func (c *GitLab) projectPath(suffix string) string { return "/projects/" + c.project + suffix }
-
-// getJSON is GitHub.getJSON for GitLab.
-func (c *GitLab) getJSON(ctx context.Context, path string, maxAge time.Duration, shortIfEmpty bool, out any) error {
-	key := c.base + path
-	if c.cache != nil {
-		if b, ok := c.cache.Get(key, maxAge); ok && json.Unmarshal(b, out) == nil {
-			return nil
-		}
-		if shortIfEmpty {
-			if b, ok := c.cache.Get(key+"#empty", ttlPullsEmpty); ok && json.Unmarshal(b, out) == nil {
-				return nil
-			}
-		}
-	}
-	body, err := c.get(ctx, path)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("GitLab returned unexpected data for %s: %w", path, err)
-	}
-	if c.cache != nil {
-		if shortIfEmpty && strings.TrimSpace(string(body)) == "[]" {
-			key += "#empty"
-		}
-		_ = c.cache.Put(key, body)
-	}
-	return nil
-}
-
-func (c *GitLab) get(ctx context.Context, path string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", c.userAgent)
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	// Redirects could lead the token elsewhere; GitLab's API does not need
-	// them.
-	client := *c.http
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("GitLab at %s unreachable: %w", c.repo.Host, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusOK {
-		return body, nil
-	}
-	var apiErr struct {
-		Message any    `json:"message"`
-		Error   string `json:"error"`
-	}
-	_ = json.Unmarshal(body, &apiErr)
-	msg := apiErr.Error
-	if s, ok := apiErr.Message.(string); ok {
-		msg = s
-	}
-	login := "set GITLAB_TOKEN or run 'glab auth login'"
-	if c.repo.Host != GitLabHost {
-		login = fmt.Sprintf("run 'glab auth login --hostname %s'", c.repo.Host)
-	}
-	switch resp.StatusCode {
-	case http.StatusNotFound:
-		if c.token == "" {
-			return nil, fmt.Errorf("%w (private project? no GitLab token found: %s)", ErrNotFound, login)
-		}
-		return nil, ErrNotFound
-	case http.StatusUnauthorized:
-		if c.token == "" {
-			// gitlab.com shows merge request discussions only to signed-in
-			// users, even on public projects.
-			return nil, fmt.Errorf("GitLab answers this only with a token: %s", login)
-		}
-		return nil, fmt.Errorf("GitLab rejected the token (401); %s", login)
-	case http.StatusForbidden, http.StatusTooManyRequests:
-		if resp.StatusCode == http.StatusTooManyRequests || resp.Header.Get("RateLimit-Remaining") == "0" {
-			return nil, errors.New("GitLab rate limit reached")
-		}
-		return nil, fmt.Errorf("GitLab refused the request (%d): %s", resp.StatusCode, msg)
-	default:
-		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-			return nil, fmt.Errorf("GitLab answered with a redirect (%d); is %s a GitLab instance?", resp.StatusCode, c.repo.Host)
-		}
-		return nil, fmt.Errorf("GitLab answered %d: %s", resp.StatusCode, msg)
-	}
-}

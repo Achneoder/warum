@@ -16,3 +16,4 @@
 | [0012](0012-harvest-reasons-from-review-discussions.md)     | Harvest reasons from review discussions                      | accepted |
 | [0013](0013-no-built-in-llm-condensing.md)                  | No built-in LLM condensing                                   | accepted |
 | [0014](0014-gitlab-and-self-hosted-instances.md)            | GitLab, and self-hosted instances the user names             | accepted |
+| [0015](0015-gitea-and-forgejo.md)                           | Gitea and Forgejo                                            | accepted |

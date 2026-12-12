@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 var (
@@ -12,7 +13,7 @@ var (
 
 	shortRef     = regexp.MustCompile(`#(\d{1,7})\b`)
 	qualifiedRef = regexp.MustCompile(`([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#(\d{1,7})\b`)
-	urlRef       = regexp.MustCompile(`https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(?:issues|pull)/(\d{1,7})\b`)
+	urlRef       = regexp.MustCompile(`https://([A-Za-z0-9.-]+)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(?:issues|pulls?)/(\d{1,7})\b`)
 	closingWord  = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+$`)
 	htmlComment  = regexp.MustCompile(`(?s)<!--.*?-->`)
 )
@@ -51,14 +52,15 @@ const (
 )
 
 // FindRefs lists the references in text that point into repo, in order of
-// appearance, in GitHub's syntax. References to other repositories are
+// appearance, in GitHub's syntax (which Gitea and Forgejo share): #12,
+// owner/name#12, and links to issues and pull requests on repo's host. References to other repositories are
 // ignored: their content is not this repository's history.
 func FindRefs(text string, repo Repo) []Ref {
 	text = htmlComment.ReplaceAllString(text, "")
 	var hits []refHit
 	for _, m := range urlRef.FindAllStringSubmatchIndex(text, -1) {
-		if repo.Same(text[m[2]:m[3]], text[m[4]:m[5]]) {
-			hits = addRef(hits, text, m[0], text[m[6]:m[7]], IssueOrPull)
+		if strings.EqualFold(text[m[2]:m[3]], repo.Host) && repo.Same(text[m[4]:m[5]], text[m[6]:m[7]]) {
+			hits = addRef(hits, text, m[0], text[m[8]:m[9]], IssueOrPull)
 		}
 	}
 	for _, m := range qualifiedRef.FindAllStringSubmatchIndex(text, -1) {

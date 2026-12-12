@@ -120,6 +120,41 @@ func TestTheGitLabHintNamesOnlyPlainHosts(t *testing.T) {
 	}
 }
 
+func TestGiteaInstancesAreCodebergGiteaComAndThoseTheUserNamed(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("a", "a")
+	r.Commit("init")
+	g, err := history.Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(r.Dir)
+	isGitea := func(url string) bool {
+		r.Git("remote", "set-url", "origin", url)
+		p, _ := newProvider(context.Background(), g, true)
+		_, ok := p.(*forge.Gitea)
+		return ok
+	}
+	r.Git("remote", "add", "origin", "https://codeberg.org/acme/shop.git")
+	for _, url := range []string{"https://codeberg.org/acme/shop.git", "git@gitea.com:acme/shop.git"} {
+		if !isGitea(url) {
+			t.Errorf("%s is not served by Gitea", url)
+		}
+	}
+	r.Git("config", "warum.gitea", "git.example.com")
+	if isGitea("https://git.example.com/acme/shop.git") {
+		t.Error("a repository named its own Gitea instance")
+	}
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(global, []byte("[warum]\n\tgitea = git.example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	if !isGitea("https://git.example.com/acme/shop.git") {
+		t.Error("an instance the user named is not served by Gitea")
+	}
+}
+
 func TestGitLabInstancesAreThoseTheUserNamed(t *testing.T) {
 	r := gittest.New(t)
 	r.Write("a", "a")
