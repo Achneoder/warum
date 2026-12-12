@@ -101,24 +101,27 @@ func TestGiteaReadsReviewCommentsAsDiscussions(t *testing.T) {
 	g := newTestGitea(t, "", func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/repos/acme/shop/pulls/7/reviews" && r.URL.Query().Get("page") == "1":
+			// This instance lists 20 per page, whatever is asked for.
 			var page []string
-			for i := 1; i <= giteaPageSize; i++ {
+			for i := 1; i <= 20; i++ {
 				count := 0
 				if i == 1 {
 					count = 2
 				}
-				page = append(page, fmt.Sprintf(`{"id":%d,"comments_count":%d}`, i, count))
+				page = append(page, fmt.Sprintf(`{"id":%d,"comments_count":%d,"commit_id":"%s"}`, i, count, sha))
 			}
+			w.Header().Set("X-Total-Count", "21")
 			_, _ = w.Write([]byte("[" + strings.Join(page, ",") + "]"))
-		case r.URL.Path == "/repos/acme/shop/pulls/7/reviews":
-			_, _ = w.Write([]byte(`[{"id":99,"comments_count":2}]`))
+		case r.URL.Path == "/repos/acme/shop/pulls/7/reviews" && r.URL.Query().Get("page") == "2":
+			w.Header().Set("X-Total-Count", "21")
+			_, _ = w.Write([]byte(`[{"id":99,"comments_count":2,"commit_id":"short"}]`))
 		case r.URL.Path == "/repos/acme/shop/pulls/7/reviews/1/comments":
 			atomic.AddInt32(&commentReads, 1)
 			_, _ = fmt.Fprintf(w, `[
 			 {"id":10,"body":"Why per line?","user":{"login":"rev"},"created_at":"2026-01-01T00:00:00Z","path":"src/total.ts",
-			  "commit_id":"%[1]s","diff_hunk":"@@ -1 +1 @@\n+x","position":12,"original_position":0,"html_url":"%[2]s/pulls/7#issuecomment-10"},
+			  "commit_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","diff_hunk":"@@ -1 +1 @@\n+x","position":12,"original_position":0,"html_url":"%[2]s/pulls/7#issuecomment-10"},
 			 {"id":11,"body":"gone?","user":{"login":"rev"},"created_at":"2026-01-01T00:01:00Z","path":"src/total.ts",
-			  "commit_id":"HEAD","position":0,"original_position":12}]`, sha, giteaPage)
+			  "position":0,"original_position":12}]`, sha, giteaPage)
 		case r.URL.Path == "/repos/acme/shop/pulls/7/reviews/99/comments":
 			atomic.AddInt32(&commentReads, 1)
 			_, _ = w.Write([]byte(`[
@@ -134,21 +137,24 @@ func TestGiteaReadsReviewCommentsAsDiscussions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if commentReads != 2 {
-		t.Errorf("read comments of %d reviews, want only the 2 that have some", commentReads)
+		t.Errorf("read comments of %d reviews, want only the 2 that have some, on both pages", commentReads)
 	}
 	if len(cs) != 4 {
 		t.Fatalf("comments = %+v", cs)
 	}
+	// A comment's own commit_id is git blame's; its line refers to the
+	// head the review saw.
 	root, left, reply, bot := cs[0], cs[1], cs[2], cs[3]
 	if root.ID != 10 || root.InReplyTo != 0 || root.Side != "RIGHT" || root.Line != 12 || root.OriginalLine != 12 ||
 		root.CommitID != sha || root.OriginalCommitID != sha || root.DiffHunk == "" || root.Author != "rev" {
 		t.Errorf("root = %+v", root)
 	}
 	// The old side's line 12 is another place than the new side's.
-	if left.ID != 11 || left.InReplyTo != 0 || left.Side != "LEFT" || left.CommitID != "" {
+	if left.ID != 11 || left.InReplyTo != 0 || left.Side != "LEFT" {
 		t.Errorf("comment on a removed line = %+v", left)
 	}
-	if reply.ID != 20 || reply.InReplyTo != 10 || reply.AuthorIsBot {
+	// The line numbers of review 99 refer to no full commit name.
+	if reply.ID != 20 || reply.InReplyTo != 10 || reply.AuthorIsBot || reply.CommitID != "" {
 		t.Errorf("reply = %+v", reply)
 	}
 	if bot.InReplyTo != 10 || !bot.AuthorIsBot {
@@ -210,5 +216,51 @@ func TestGiteaTokensGoOnlyToTheHostTheUserNamed(t *testing.T) {
 	}
 	if got := DiscoverGiteaToken("git.example.com.evil.example"); got != "" {
 		t.Errorf("a look-alike host got %q", got)
+	}
+}
+
+func TestGiteaReadsReviewsUntilTheTotalEvenPastShortPages(t *testing.T) {
+	var pages int32
+	g := newTestGitea(t, "", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&pages, 1)
+		w.Header().Set("X-Total-Count", "3")
+		switch r.URL.Query().Get("page") {
+		case "1": // a full page, one of it someone's pending review, hidden
+			_, _ = w.Write([]byte(`[{"id":1}]`))
+		case "2":
+			_, _ = w.Write([]byte(`[{"id":2},{"id":3}]`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	})
+	if _, err := g.ReviewComments(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	if pages != 2 {
+		t.Errorf("read %d pages, want 2", pages)
+	}
+}
+
+func TestGiteaAsksAboutAccessAfreshEachTime(t *testing.T) {
+	visible := true
+	cache := &memCache{m: map[string][]byte{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/acme/shop" && visible {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	g, err := NewGitea(GiteaConfig{Repo: giteaRepo, Cache: cache, BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.PullRequestsForCommit(context.Background(), sha); err != nil {
+		t.Fatal(err)
+	}
+	visible = false // the repository went private
+	if _, err := g.PullRequestsForCommit(context.Background(), sha); !errors.Is(err, ErrNotFound) {
+		t.Errorf("after access ended: %v, want not found", err)
 	}
 }

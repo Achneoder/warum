@@ -129,8 +129,8 @@ func (c *Gitea) PullRequestsForCommit(ctx context.Context, sha string) ([]PullRe
 	if errors.Is(err, ErrNotFound) {
 		// No pull request merged it, or the repository is out of reach:
 		// the repository itself tells which.
-		var repo struct{}
-		if err := c.getJSON(ctx, c.path, ttlContent, false, &repo); err != nil {
+		// Uncached: access may have been taken away since.
+		if _, err := c.get(ctx, c.path); err != nil {
 			return nil, err
 		}
 		return nil, nil
@@ -158,8 +158,9 @@ func (c *Gitea) PullRequest(ctx context.Context, number int) (*PullRequest, erro
 }
 
 type giteaReview struct {
-	ID            int64 `json:"id"`
-	CommentsCount int   `json:"comments_count"`
+	ID            int64  `json:"id"`
+	CommentsCount int    `json:"comments_count"`
+	CommitID      string `json:"commit_id"` // the head the review saw
 }
 
 type giteaComment struct {
@@ -185,22 +186,30 @@ const maxReviews = 200
 // keeps them per review and gives no reply links; like its web page,
 // comments on the same line of the same file make one discussion, the
 // first one starting it. A comment's position is in the commit it was
-// written on, so current and original fields are the same; history tells
-// whether the lines changed later.
+// written on (the review's head), so current and original fields are the
+// same; history tells whether the lines changed later.
 func (c *Gitea) ReviewComments(ctx context.Context, number int) ([]ReviewComment, error) {
+	// A short page need not be the last: an instance may allow fewer per
+	// page, and it hides other people's pending reviews after paging. Read
+	// until the total the instance names, or an empty page.
 	var reviews []giteaReview
-	for page := 1; len(reviews) < maxReviews; page++ {
+	for page := 1; page <= maxPages && len(reviews) < maxReviews; page++ {
 		var raw []giteaReview
 		path := fmt.Sprintf("%s/pulls/%d/reviews?limit=%d&page=%d", c.path, number, giteaPageSize, page)
-		if err := c.getJSON(ctx, path, ttlContent, false, &raw); err != nil {
+		total, err := c.getList(ctx, path, &raw)
+		if err != nil {
 			return nil, err
 		}
 		reviews = append(reviews, raw...)
-		if len(raw) < giteaPageSize {
+		if len(raw) == 0 || (total >= 0 && len(reviews) >= total) {
 			break
 		}
 	}
-	var raw []giteaComment
+	type located struct {
+		giteaComment
+		reviewed string // the commit its line number refers to
+	}
+	var raw []located
 	for _, r := range reviews {
 		if r.CommentsCount == 0 {
 			continue
@@ -209,7 +218,9 @@ func (c *Gitea) ReviewComments(ctx context.Context, number int) ([]ReviewComment
 		if err := c.getJSON(ctx, fmt.Sprintf("%s/pulls/%d/reviews/%d/comments", c.path, number, r.ID), ttlContent, false, &cs); err != nil {
 			return nil, err
 		}
-		raw = append(raw, cs...)
+		for _, cm := range cs {
+			raw = append(raw, located{cm, r.CommitID})
+		}
 	}
 	sort.SliceStable(raw, func(i, j int) bool {
 		if !raw[i].CreatedAt.Equal(raw[j].CreatedAt) {
@@ -232,9 +243,12 @@ func (c *Gitea) ReviewComments(ctx context.Context, number int) ([]ReviewComment
 		} else {
 			rc.Side, at.line = "LEFT", -r.OldLine
 		}
-		// Only full commit names are passed on: they reach git.
-		if history.IsSHA(r.CommitID) {
-			rc.CommitID, rc.OriginalCommitID = r.CommitID, r.CommitID
+		// A comment's own commit_id is the last commit that changed its
+		// line (git blame), not the one its line number refers to: that is
+		// the head the review saw. Only full commit names are passed on:
+		// they reach git.
+		if history.IsSHA(r.reviewed) {
+			rc.CommitID, rc.OriginalCommitID = r.reviewed, r.reviewed
 		}
 		if root, ok := roots[at]; ok {
 			rc.InReplyTo = root

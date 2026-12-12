@@ -26,7 +26,12 @@ warum.gitea <host>` (for Forgejo too), as for GitLab in ADR 0014.
 - Review comments are read review by review (only reviews that have comments). Like
   Gitea's own page, comments on the same line of the same file, on the same side, form
   one discussion, started by the earliest; the others become its replies. A comment's
-  position is in the commit it was written on, reported as current and original.
+  line numbers refer to the head its review saw (the review's `commit_id`); the
+  comment's own `commit_id` is the line's blame commit and is not used.
+- Reviews are paged until `X-Total-Count` is reached or a page is empty: Gitea hides
+  other users' pending reviews after paging, so a short page does not mean the end.
+- Whether a commit has no pull request or the repository cannot be seen is asked
+  afresh each time, never from the cache, so lost access is not mistaken for "none".
 - Objects are checked against the repository's web address, as for GitLab. Merge
   commits ("Merge pull request 'Title' (#12) from …") and squash commits ("Title (#12)")
   name their pull request in the subject.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -90,9 +91,31 @@ func (c *apiClient) getCached(ctx context.Context, path string, maxAge time.Dura
 }
 
 func (c *apiClient) get(ctx context.Context, path string) ([]byte, error) {
+	body, _, err := c.do(ctx, path)
+	return body, err
+}
+
+// getList fetches one page of a list, uncached, and the list's total
+// length if the host says it (X-Total-Count), else -1.
+func (c *apiClient) getList(ctx context.Context, path string, out any) (int, error) {
+	body, h, err := c.do(ctx, path)
+	if err != nil {
+		return 0, err
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return 0, fmt.Errorf("%s returned unexpected data for %s: %w", c.name, path, err)
+	}
+	total, err := strconv.Atoi(h.Get("X-Total-Count"))
+	if err != nil || total < 0 {
+		total = -1
+	}
+	return total, nil
+}
+
+func (c *apiClient) do(ctx context.Context, path string) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
@@ -101,15 +124,15 @@ func (c *apiClient) get(ctx context.Context, path string) ([]byte, error) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%s at %s unreachable: %w", c.name, c.host, err)
+		return nil, nil, fmt.Errorf("%s at %s unreachable: %w", c.name, c.host, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if resp.StatusCode == http.StatusOK {
-		return body, nil
+		return body, resp.Header, nil
 	}
 	var apiErr struct {
 		Message any    `json:"message"`
@@ -123,25 +146,25 @@ func (c *apiClient) get(ctx context.Context, path string) ([]byte, error) {
 	switch resp.StatusCode {
 	case http.StatusNotFound:
 		if c.token == "" {
-			return nil, fmt.Errorf("%w (private repository? no %s token found: %s)", ErrNotFound, c.name, c.login)
+			return nil, nil, fmt.Errorf("%w (private repository? no %s token found: %s)", ErrNotFound, c.name, c.login)
 		}
-		return nil, ErrNotFound
+		return nil, nil, ErrNotFound
 	case http.StatusUnauthorized:
 		if c.token == "" {
 			// gitlab.com shows merge request discussions only to signed-in
 			// users, even on public projects.
-			return nil, fmt.Errorf("%s answers this only with a token: %s", c.name, c.login)
+			return nil, nil, fmt.Errorf("%s answers this only with a token: %s", c.name, c.login)
 		}
-		return nil, fmt.Errorf("%s rejected the token (401); %s", c.name, c.login)
+		return nil, nil, fmt.Errorf("%s rejected the token (401); %s", c.name, c.login)
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		if resp.StatusCode == http.StatusTooManyRequests || resp.Header.Get("RateLimit-Remaining") == "0" || resp.Header.Get("X-RateLimit-Remaining") == "0" {
-			return nil, fmt.Errorf("%s rate limit reached", c.name)
+			return nil, nil, fmt.Errorf("%s rate limit reached", c.name)
 		}
-		return nil, fmt.Errorf("%s refused the request (%d): %s", c.name, resp.StatusCode, msg)
+		return nil, nil, fmt.Errorf("%s refused the request (%d): %s", c.name, resp.StatusCode, msg)
 	default:
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-			return nil, fmt.Errorf("%s answered with a redirect (%d); is %s a %s instance?", c.name, resp.StatusCode, c.host, c.name)
+			return nil, nil, fmt.Errorf("%s answered with a redirect (%d); is %s a %s instance?", c.name, resp.StatusCode, c.host, c.name)
 		}
-		return nil, fmt.Errorf("%s answered %d: %s", c.name, resp.StatusCode, msg)
+		return nil, nil, fmt.Errorf("%s answered %d: %s", c.name, resp.StatusCode, msg)
 	}
 }
