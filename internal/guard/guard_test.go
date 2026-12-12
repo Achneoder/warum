@@ -380,3 +380,31 @@ func TestWithoutHistoryAnEditToAnyCopyIsChecked(t *testing.T) {
 		t.Errorf("findings = %+v, want the edit reported", res.Findings)
 	}
 }
+
+func TestChangingTheInsideOfAnAnchoredStringIsReported(t *testing.T) {
+	r, g, _ := setup(t, 2, 4)
+	// Give the anchored code a string, recorded as it reads then.
+	withMsg := with(code, 2, "\t\treturn errors.New(\"card expired\")")
+	r.Write("pay.go", withMsg...)
+	r.Write(".warum/keepzzzz.md", strings.Replace(readFile(t, r, ".warum/keepzzzz.md"),
+		"fingerprint: "+knowledge.Fingerprint(code[1:4]), "fingerprint: "+knowledge.Fingerprint(withMsg[1:4]), 1))
+	r.Commit("feat: say why")
+
+	r.Write("pay.go", with(withMsg, 2, "\t\treturn  errors.New( \"card expired\" );")...)
+	if res := check(t, r, g, Target{}); len(res.Findings) != 0 {
+		t.Fatalf("reformatting around the string was reported: %+v", res.Findings)
+	}
+	r.Write("pay.go", with(withMsg, 2, "\t\treturn errors.New(\"card  expired\")")...)
+	wantOne(t, check(t, r, g, Target{}), Edited, false)
+	r.Write("pay.go", with(withMsg, 2, "\t\treturn errors.New(\"cardexpired\")")...)
+	wantOne(t, check(t, r, g, Target{}), Edited, false)
+}
+
+func readFile(t *testing.T, r *gittest.Repo, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.Dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

@@ -40,10 +40,11 @@ because an identical line exists elsewhere gives false confidence.
 
 - Removing code with a recorded reason takes one extra, visible step. That is the
   purpose.
-- Fingerprints ignore whitespace (ADR 0006), also inside string literals: changing
-  `"a b"` to `"ab"` passes as reformatting. Telling them apart needs a tokenizer per
-  language, which belongs to syntax-aware anchors (roadmap stage 6). Re-wrapping is
-  recognised the same way: a change counts as cosmetic when the touched lines hold the
+- Fingerprints ignore whitespace outside string literals and keep it inside them (ADR
+  0006), so `"a b"` becoming `"ab"` is reported. Strings are recognised by a heuristic,
+  not a tokenizer per language; where it misreads code, a reformatting may be reported,
+  never a change passed. Exact tokens belong to syntax-aware anchors (roadmap stage 6).
+  Re-wrapping is recognised the same way: a change counts as cosmetic when the touched lines hold the
   same normalised text before and after.
 - Where the base location of an anchor is uncertain (no usable commit, and the lines
   are not where they were recorded), a change to any copy of the same lines is checked.
