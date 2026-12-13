@@ -101,7 +101,7 @@ warum list [<path>]                         show all records and whether their c
 warum check [--staged] [<base>]             report changes to code that has a recorded reason
 warum keep <id> [<path>:<line>[-<end>]]     the reason still holds: anchor it to the code as it is now
 warum harvest <pull request> [<n>...]       keep what review discussions explained
-warum lsp                                   show reasons in editors (Language Server Protocol, stdio)
+warum lsp [--offline]                       show reasons and stories in editors (Language Server Protocol, stdio)
 warum mcp                                   serve read-only tools to AI agents (MCP, stdio)
 ```
 
@@ -242,19 +242,35 @@ In CI, check out with `fetch-depth: 0`, as in the example above.
 `warum lsp` is a language server. Editors that speak the Language Server Protocol show
 the recorded reason when you hover over anchored code, mark that code with a hint, and
 warn as soon as an unsaved edit changes or removes it, with what to do about it. Lines
-without a recorded reason stay quiet.
+without a recorded reason stay quiet. On request, the server also tells the story of the
+line under the cursor, as `warum <path>:<line>` does, without leaving the editor
+([ADR 0020](docs/adr/0020-ask-for-a-line-s-story-in-the-editor.md)).
 
 **VS Code:** install `warum-<version>.vsix` from the
 [release](https://github.com/Achneoder/warum/releases/latest) with
 `code --install-extension warum-0.2.0.vsix`, or build it from
 [`editors/vscode`](editors/vscode). It starts `warum lsp` and does not run in untrusted
-workspaces.
+workspaces. Right-click a line and choose **warum: Why Is This Line Here?** to see its
+story beside the code.
 
 **Neovim** (0.11 or later), in your configuration:
 
 ```lua
 vim.lsp.config('warum', { cmd = { 'warum', 'lsp' }, root_markers = { '.git' } })
 vim.lsp.enable('warum')
+
+-- :Warum shows the story of the line under the cursor in a split.
+vim.api.nvim_create_user_command('Warum', function()
+  local client = vim.lsp.get_clients({ bufnr = 0, name = 'warum' })[1]
+  if not client then return vim.notify('warum is not running', vim.log.levels.WARN) end
+  local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
+  client:request('warum/story', params, function(err, story)
+    if err then return vim.notify('warum: ' .. err.message, vim.log.levels.WARN) end
+    vim.cmd('vnew')
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(story.text, '\n'))
+    vim.bo.buftype, vim.bo.bufhidden, vim.bo.modifiable = 'nofile', 'wipe', false
+  end, 0)
+end, { desc = 'Why is this line here?' })
 ```
 
 **Helix**, in `languages.toml`, then add `warum` to the `language-servers` of each
@@ -267,7 +283,8 @@ args = ["lsp"]
 ```
 
 Other editors with a generic LSP client need the same command, `warum lsp`, for all
-file types.
+file types. To show a line's story, send the request `warum/story` with the parameters
+of a hover (`textDocument`, `position`); the answer is `{ "path", "line", "text" }`.
 
 ### With AI agents
 

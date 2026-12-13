@@ -7,6 +7,14 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+### Added
+
+- The story of a line in the editor: in VS Code, **warum: Why Is This Line Here?** in
+  the context menu shows it beside the code, as `warum <path>:<line>` prints it, also
+  in repositories without recorded reasons. Other editors ask the language server for
+  it with the request `warum/story` (see the README). `warum lsp --offline` tells it
+  from git history only.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

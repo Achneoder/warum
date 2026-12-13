@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/Achneoder/warum/internal/gittest"
 )
 
 func frame(body string) string { return fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body) }
@@ -32,5 +35,25 @@ func TestLSPCommandFailsWhenTheClientExitsWithoutShutdown(t *testing.T) {
 func TestLSPCommandTakesNoArguments(t *testing.T) {
 	if _, _, code := runCmd(t, "lsp", "extra"); code != 2 {
 		t.Errorf("exit %d, want 2", code)
+	}
+}
+
+func TestLSPStoryTellsTheLineAsTheCommandLineDoes(t *testing.T) {
+	r := gittest.New(t)
+	r.Write("tax.go", "package tax", "const rate = 19")
+	r.Commit("feat: tax at the standard rate")
+	r.Git("remote", "add", "origin", "https://github.com/acme/shop.git")
+
+	got, err := lineStory(true)(context.Background(), r.Dir, "tax.go", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"tax.go:2", "const rate = 19", "feat: tax at the standard rate"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("story lacks %q:\n%s", want, got)
+		}
+	}
+	if _, err := lineStory(true)(context.Background(), r.Dir, "tax.go", 3); err == nil {
+		t.Error("a line past the end got a story")
 	}
 }

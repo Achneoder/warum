@@ -1,6 +1,7 @@
 // Package lsp is a language server that shows recorded reasons in editors:
 // on hover, and as diagnostics on anchored code and on edits to it (see
-// docs/adr/0011-show-reasons-in-the-editor-over-lsp.md).
+// docs/adr/0011-show-reasons-in-the-editor-over-lsp.md). On request it
+// also tells a line's story (docs/adr/0020-ask-for-a-line-s-story-in-the-editor.md).
 package lsp
 
 import (
@@ -24,6 +25,10 @@ type Server struct {
 	// looks for changes on disk again while the user types or hovers.
 	// Opening and saving a file always look.
 	Recheck time.Duration
+	// Story tells the story of line (1-based) of the file at path,
+	// relative to the repository at root, as text for a person to read.
+	// Without it the server does not answer warum/story.
+	Story func(ctx context.Context, root, path string, line int) (string, error)
 
 	mu           sync.Mutex
 	out          io.Writer
@@ -35,6 +40,13 @@ type Server struct {
 	// afterLoad, for tests, runs between reading a repository's records
 	// and resolving them.
 	afterLoad func()
+
+	// Stories are told in the background, so that hovers and diagnostics
+	// are not held up by the code host.
+	stories     sync.WaitGroup
+	storyCtx    context.Context
+	storySlots  chan struct{}
+	storyCancel map[string]context.CancelFunc // by request id, under mu
 }
 
 // ErrExitWithoutShutdown is returned when the client ends the session
@@ -47,6 +59,8 @@ const (
 	codeMethodNotFound = -32601
 	codeInvalidParams  = -32602
 	codeNotInitialized = -32002
+	codeRequestFailed  = -32803
+	codeCancelled      = -32800
 )
 
 type message struct {
@@ -69,6 +83,15 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if s.Recheck == 0 {
 		s.Recheck = time.Second
 	}
+	storyCtx, stopStories := context.WithCancel(ctx)
+	s.storyCtx = storyCtx
+	s.storySlots = make(chan struct{}, maxStories)
+	s.storyCancel = map[string]context.CancelFunc{}
+	defer func() {
+		// No story answers after Serve returns: out may be closed by then.
+		stopStories()
+		s.stories.Wait()
+	}()
 	bodies := make(chan []byte)
 	readErr := make(chan error, 1)
 	go func() {
@@ -184,6 +207,28 @@ func (s *Server) handle(ctx context.Context, msg message) {
 		}
 	case "workspace/didChangeWatchedFiles":
 		s.refreshAll(ctx)
+	case "warum/story":
+		if s.Story == nil || !isRequest {
+			if isRequest {
+				rerr = &rpcError{Code: codeMethodNotFound, Message: "method not found"}
+			}
+			break
+		}
+		var p hoverParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			rerr = invalidParams(err)
+			break
+		}
+		if rerr = s.story(msg.ID, p); rerr == nil {
+			return // answered when the story is told
+		}
+	case "$/cancelRequest":
+		var p struct {
+			ID json.RawMessage `json:"id"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			s.cancelStory(p.ID)
+		}
 	default:
 		if isRequest {
 			rerr = &rpcError{Code: codeMethodNotFound, Message: "method not found"}
@@ -283,6 +328,7 @@ func (s *Server) initialize(ctx context.Context, p initializeParams) any {
 				"save":      map[string]any{"includeText": false},
 			},
 			"hoverProvider": true,
+			"experimental":  map[string]any{"warumStory": s.Story != nil},
 		},
 		"serverInfo": map[string]any{"name": s.Name, "version": s.Version},
 	}

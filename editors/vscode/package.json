@@ -1,7 +1,7 @@
 {
   "name": "warum",
   "displayName": "warum",
-  "description": "Shows why code looks the way it does: the reasons recorded in the repository, on hover and next to the code.",
+  "description": "Shows why code looks the way it does: the reasons recorded in the repository, on hover and next to the code, and a line's story on request.",
   "version": "0.2.0",
   "publisher": "achneoder",
   "license": "MIT",
@@ -37,10 +37,33 @@
           "markdownDescription": "Path of the `warum` executable. A machine setting, so that a workspace cannot choose the program that runs."
         }
       }
+    },
+    "commands": [
+      {
+        "command": "warum.explainLine",
+        "title": "Why Is This Line Here?",
+        "category": "warum"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "warum.explainLine",
+          "when": "resourceScheme == file",
+          "group": "warum@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "warum.explainLine",
+          "when": "editorIsOpen && resourceScheme == file"
+        }
+      ]
     }
   },
   "scripts": {
-    "package": "vsce package"
+    "package": "vsce package",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

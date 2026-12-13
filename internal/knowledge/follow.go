@@ -79,3 +79,20 @@ func Became(before, after []string, loc Location) (Location, bool) {
 	}
 	return Location{State: Changed, Path: loc.Path, Start: start, End: end}, true
 }
+
+// SavedLine returns which line of the saved file line of an edited
+// version, such as an unsaved editor buffer, is. ok is false if the line
+// is not in the saved file as it is: added or edited by the unsaved
+// changes, or beyond the end.
+func SavedLine(saved, edited []string, line int) (int, bool) {
+	if line < 1 || line > len(edited) {
+		return 0, false
+	}
+	hunks := diffLines(edited, saved)
+	for _, h := range hunks {
+		if h.OldLines > 0 && line >= h.OldStart && line < h.OldStart+h.OldLines {
+			return 0, false
+		}
+	}
+	return mapLine(hunks, line)
+}

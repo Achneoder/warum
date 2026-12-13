@@ -261,3 +261,29 @@ func TestBecameFollowsReviewedLinesToWhatTheFixLeftOfThem(t *testing.T) {
 		}
 	}
 }
+
+func TestSavedLineFindsTheBufferLineInTheSavedFile(t *testing.T) {
+	saved := []string{"a", "b", "c", "d"}
+	edited := []string{"new", "a", "b", "B2", "d", "tail"}
+	for _, tc := range []struct {
+		line, want int
+		ok         bool
+	}{
+		{1, 0, false}, // inserted above everything
+		{2, 1, true},
+		{3, 2, true},
+		{4, 0, false}, // "c" edited to "B2"
+		{5, 4, true},
+		{6, 0, false}, // appended
+		{0, 0, false},
+		{7, 0, false}, // past the end of the buffer
+	} {
+		got, ok := SavedLine(saved, edited, tc.line)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("SavedLine(%d) = %d, %v; want %d, %v", tc.line, got, ok, tc.want, tc.ok)
+		}
+	}
+	if got, ok := SavedLine(saved, saved, 3); got != 3 || !ok {
+		t.Errorf("unchanged buffer: SavedLine(3) = %d, %v; want 3, true", got, ok)
+	}
+}
