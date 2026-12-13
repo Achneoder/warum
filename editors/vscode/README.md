@@ -88,8 +88,10 @@ or your GitHub CLI login, on other hosts what the
 story is told from git history alone, with a note saying so.
 
 VS Code started from the Dock, the Start menu or a desktop launcher does not see variables
-set in your shell profile, such as `GH_TOKEN`. Log in with `gh auth login` (or your host's
-CLI) instead, or start VS Code from a terminal with `code .`.
+set in your shell profile, such as `GH_TOKEN`. On GitHub and GitLab, log in with
+`gh auth login` or `glab auth login` instead. On Gitea, Forgejo and Bitbucket, `warum`
+reads tokens from environment variables only: start VS Code from a terminal where they are
+set, with `code .`.
 
 Hints, hovers and warnings never contact the network. Only the story of a line does, and
 only the code host of the repository's `origin` remote; a token is only ever sent to the
@@ -99,17 +101,21 @@ host it belongs to. Responses are cached in your user cache directory (`warum/v1
 
 The extension logs to **View → Output**, channel **warum**.
 
-| Message or symptom                                             | Cause and fix                                                                                                                         |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| warum: could not start "warum lsp"                             | `warum` is not on the `PATH` VS Code sees. Set `warum.path` to its full path, then run **Developer: Reload Window**.                  |
-| warum is not running                                           | The server did not start or stopped. See the output channel, fix the cause, then reload the window.                                   |
-| This version of warum cannot tell a line's story in the editor | `warum` is older than the extension. Install the `warum` of the same release.                                                         |
-| This line has unsaved changes                                  | Save the file, or ask about a line you did not change.                                                                                |
-| The file was saved while its story was told                    | Ask again.                                                                                                                            |
-| … belongs to another git repository                            | The file is in a repository nested in the one you opened, such as a vendored clone. Open that repository as a folder to ask about it. |
-| This file is not in a git repository of the workspace          | Open the repository's folder in VS Code, or add it to the workspace.                                                                  |
-| warum cannot read this file                                    | The file is a symbolic link, larger than 8 MiB, or not readable.                                                                      |
-| No hints, no command, nothing in the output channel            | The workspace is not trusted (Restricted Mode).                                                                                       |
+| Message or symptom                                               | Cause and fix                                                                                                                         |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| warum: could not start "warum lsp"                               | `warum` is not on the `PATH` VS Code sees. Set `warum.path` to its full path, then run **Developer: Reload Window**.                  |
+| warum is not running                                             | The server did not start or stopped. See the output channel, fix the cause, then reload the window.                                   |
+| This version of warum cannot tell a line's story in the editor   | `warum` is older than the extension. Install the `warum` of the same release.                                                         |
+| warum: open a file of the workspace and put the cursor on a line | The command was run without a file editor in front, or on an untitled buffer. Click into a saved file first.                          |
+| This line has unsaved changes                                    | Save the file, or ask about a line you did not change.                                                                                |
+| This file is too large for the editor                            | The open buffer is larger than 8 MiB. Run `warum <path>:<line>` in a terminal.                                                        |
+| Already telling 2 stories                                        | Two stories are still being told. Wait for one, or cancel it from its progress note.                                                  |
+| Telling the story took too long                                  | The code host answered too slowly (more than a minute). Try again, or run `warum <path>:<line>` in a terminal.                        |
+| The file was saved while its story was told                      | Ask again.                                                                                                                            |
+| … belongs to another git repository                              | The file is in a repository nested in the one you opened, such as a vendored clone. Open that repository as a folder to ask about it. |
+| This file is not in a git repository of the workspace            | Open the repository's folder in VS Code, or add it to the workspace.                                                                  |
+| warum cannot read this file                                      | The saved file is a symbolic link, larger than 8 MiB, or not readable.                                                                |
+| No hints, no command, nothing in the output channel              | The workspace is not trusted (Restricted Mode).                                                                                       |
 
 ## Building it yourself
 
