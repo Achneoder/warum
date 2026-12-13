@@ -45,6 +45,7 @@ type Server struct {
 	// are not held up by the code host.
 	stories     sync.WaitGroup
 	storyCtx    context.Context
+	stopStories context.CancelFunc
 	storySlots  chan struct{}
 	storyCancel map[string]context.CancelFunc // by request id, under mu
 }
@@ -84,7 +85,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		s.Recheck = time.Second
 	}
 	storyCtx, stopStories := context.WithCancel(ctx)
-	s.storyCtx = storyCtx
+	s.storyCtx, s.stopStories = storyCtx, stopStories
 	s.storySlots = make(chan struct{}, maxStories)
 	s.storyCancel = map[string]context.CancelFunc{}
 	defer func() {
@@ -178,6 +179,7 @@ func (s *Server) handle(ctx context.Context, msg message) {
 		result = s.initialize(ctx, p)
 	case "shutdown":
 		s.shuttingDown = true
+		s.stopStories() // no more work for a client that is leaving
 	case "textDocument/hover":
 		var p hoverParams
 		if err := json.Unmarshal(msg.Params, &p); err != nil {

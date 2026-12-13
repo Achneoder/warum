@@ -25,10 +25,15 @@ of the mouse. That still holds. What is missing is a way to ask for it.
   buffer is mapped to the saved file by the same line diff the diagnostics use; a line
   the unsaved changes added or edited has no history yet, and the request is refused
   with that reason instead of telling the story of whatever line has its number on disk.
+  An open buffer always counts, even an emptied one; one too large to compare is
+  refused.
 - Stories are told in the background, so hovers and diagnostics are answered meanwhile.
   At most two at a time, each for at most a minute; the client can cancel one
-  (`$/cancelRequest`), and shutting down stops those still being told.
-- Only files inside the workspace's repositories are served, as for hovers.
+  (`$/cancelRequest`), and the shutdown request stops those still being told.
+- Only files inside the workspace's repositories are served, as for hovers, and the
+  story is told from the repository that serves the file: a file of a repository nested
+  in it that is no workspace folder (a vendored clone, say) is refused, since nobody
+  chose to contact that repository's remote.
   `warum lsp --offline` tells stories from git history only.
 - The VS Code extension adds a command, **warum: Why Is This Line Here?**, to the
   editor's context menu and the command palette. It shows the story beside the editor

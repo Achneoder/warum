@@ -57,3 +57,22 @@ func TestLSPStoryTellsTheLineAsTheCommandLineDoes(t *testing.T) {
 		t.Error("a line past the end got a story")
 	}
 }
+
+func TestLSPStoryIsNotToldFromARepositoryNestedInTheServedOne(t *testing.T) {
+	parent := gittest.New(t)
+	parent.Write("a.go", "package a")
+	parent.Commit("init")
+	parent.Write("vendor/lib/lib.go", "package lib")
+	parent.Git("-C", "vendor/lib", "init", "-q")
+	parent.Git("-C", "vendor/lib", "add", ".")
+	parent.Git("-C", "vendor/lib", "commit", "-q", "-m", "nested")
+	parent.Git("-C", "vendor/lib", "remote", "add", "origin", "https://github.com/someone/else.git")
+
+	_, err := lineStory(true)(context.Background(), parent.Dir, "vendor/lib/lib.go", 1)
+	if err == nil || !strings.Contains(err.Error(), "another git repository") {
+		t.Errorf("story from a nested repository: %v, want a refusal", err)
+	}
+	if _, err := lineStory(true)(context.Background(), parent.Dir, "a.go", 1); err != nil {
+		t.Errorf("story from the served repository: %v", err)
+	}
+}

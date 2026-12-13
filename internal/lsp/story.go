@@ -33,7 +33,8 @@ type storyResult struct {
 // started.
 func (s *Server) story(id json.RawMessage, p hoverParams) *rpcError {
 	d := s.docs[p.TextDocument.URI]
-	if d == nil {
+	open := d != nil
+	if !open {
 		d = s.document(p.TextDocument.URI)
 	}
 	if d == nil {
@@ -44,11 +45,15 @@ func (s *Server) story(id json.RawMessage, p hoverParams) *rpcError {
 		return &rpcError{Code: codeRequestFailed, Message: "This file is not saved in the repository yet, so it has no history."}
 	}
 	line := p.Position.Line + 1
-	if d.lines != nil && !d.tooLarge {
+	switch {
+	case open && d.tooLarge:
+		return &rpcError{Code: codeRequestFailed, Message: "This file is too large for the editor; run warum in a terminal."}
+	case open:
+		// An open buffer is what the user sees, even when it is empty.
 		if line, ok = knowledge.SavedLine(saved, d.lines, line); !ok {
 			return &rpcError{Code: codeRequestFailed, Message: "This line has unsaved changes, so it has no history yet. Save the file, or ask about a line you did not change."}
 		}
-	} else if line < 1 || line > len(saved) {
+	case line < 1 || line > len(saved):
 		return &rpcError{Code: codeInvalidParams, Message: "The line is outside the file."}
 	}
 

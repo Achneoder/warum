@@ -20,6 +20,8 @@ type teller struct {
 	// cancelled.
 	wait    chan struct{}
 	started chan struct{}
+	// stopped, if set, is closed when a held story is cancelled.
+	stopped chan struct{}
 	err     error
 }
 
@@ -34,6 +36,9 @@ func (tl *teller) story(ctx context.Context, root, path string, line int) (strin
 		select {
 		case <-tl.wait:
 		case <-ctx.Done():
+			if tl.stopped != nil {
+				close(tl.stopped)
+			}
 			return "", ctx.Err()
 		}
 	}
@@ -246,20 +251,48 @@ func TestWithoutAStoryTellerTheServerDoesNotOfferStories(t *testing.T) {
 
 func TestShutdownStopsStoriesStillBeingTold(t *testing.T) {
 	b := newBilling(t, "Rounded per line item.")
-	tl := &teller{wait: make(chan struct{}), started: make(chan struct{}, 1)}
+	tl := &teller{wait: make(chan struct{}), started: make(chan struct{}, 1), stopped: make(chan struct{})}
 	c := start(t, &Server{Story: tl.story})
 	c.initialize(b.repo.Dir)
 	c.ask("warum/story", storyParams(b.uri, 4))
 	tl.waitStarted(t)
 
-	done := make(chan error, 1)
-	go func() { done <- c.shutdown() }()
+	// Shutting down stops the story at once, before the client exits.
+	if r := c.request("shutdown", nil); r.Error != nil {
+		t.Fatalf("shutdown: %+v", r.Error)
+	}
 	select {
-	case err := <-done:
+	case <-tl.stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the story went on after shutdown")
+	}
+	c.notify("exit", nil)
+	select {
+	case err := <-c.done:
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the server did not end while a story was told")
+	}
+}
+
+func TestStoryOfAnEmptiedOrTooLargeBufferIsNotToldFromDisk(t *testing.T) {
+	b := newBilling(t, "Rounded per line item.")
+	tl := &teller{}
+	c := start(t, &Server{Story: tl.story})
+	c.initialize(b.repo.Dir)
+	c.open(b.uri, text(taxLines))
+
+	c.change(b.uri, "")
+	if r := c.request("warum/story", storyParams(b.uri, 4)); r.Error == nil || r.Error.Code != codeRequestFailed {
+		t.Errorf("emptied buffer: %+v, want a refusal", r)
+	}
+	c.change(b.uri, strings.Repeat("x", maxDocument+1))
+	if r := c.request("warum/story", storyParams(b.uri, 1)); r.Error == nil || r.Error.Code != codeRequestFailed || !strings.Contains(r.Error.Message, "too large") {
+		t.Errorf("too large buffer: %+v, want a refusal that says so", r)
+	}
+	if q := tl.questions(); len(q) != 0 {
+		t.Errorf("told the story of the file on disk instead: %v", q)
 	}
 }

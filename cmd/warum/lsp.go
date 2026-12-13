@@ -49,8 +49,18 @@ func runLSP(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // command line prints it.
 func lineStory(offline bool) func(ctx context.Context, root, path string, line int) (string, error) {
 	return func(ctx context.Context, root, path string, line int) (string, error) {
-		st, _, err := explain(ctx, filepath.Join(root, filepath.FromSlash(path)), line,
-			options{offline: offline, maxDepth: trace.DefaultMaxDepth})
+		file := filepath.Join(root, filepath.FromSlash(path))
+		// The story is told from the repository the file belongs to. That
+		// must be the one the server serves it from, not a repository nested
+		// in it that is no workspace folder: its remote was never chosen.
+		g, rel, err := locate(ctx, file)
+		if err != nil {
+			return "", err
+		}
+		if !sameDir(g.Root, root) || rel != path {
+			return "", fmt.Errorf("%s belongs to another git repository, %s; open that one as a workspace folder to ask about it", path, g.Root)
+		}
+		st, _, err := explain(ctx, file, line, options{offline: offline, maxDepth: trace.DefaultMaxDepth})
 		if err != nil {
 			return "", err
 		}
