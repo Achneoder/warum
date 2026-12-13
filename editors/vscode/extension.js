@@ -63,6 +63,10 @@ async function explainLine() {
     return;
   }
   if (!ready("warumStory", "tell a line's story")) return;
+  // The line is numbered as the document is now: keep that version, so
+  // that recording it later can tell whether the number still fits.
+  const source = editor.document;
+  const version = source.version;
   const line = editor.selection.active.line;
   let story;
   try {
@@ -100,8 +104,8 @@ async function explainLine() {
   });
   stories.set(uri.toString(), {
     text: story.text,
-    document: editor.document,
-    version: editor.document.version,
+    document: source,
+    version,
     line,
   });
   const doc = await vscode.languages.setTextDocumentLanguage(

@@ -152,3 +152,44 @@ func TestLSPRecordIsNotMadeInARepositoryNestedInTheServedOne(t *testing.T) {
 		t.Errorf("record in a nested repository: %v, want a refusal", err)
 	}
 }
+
+func TestLSPRecordOfMixedLinesKeepsTheHistoryOfTheCommittedOnes(t *testing.T) {
+	r := billingRepo(t)
+	r.Write("src/billing.ts",
+		"export function total(items) {",
+		"  return items.reduce((s, i) => s + round(i, 'line'), 0);",
+		"  // not committed yet",
+		"}")
+	lines := recordLines(t, r, "src/billing.ts")
+	if _, err := lineRecord(true)(context.Background(), r.Dir, "src/billing.ts", 2, 3, lines, ""); err == nil || !strings.Contains(err.Error(), "line 3 has uncommitted changes") {
+		t.Errorf("quoting mixed lines: %v, want a refusal", err)
+	}
+	got, err := lineRecord(true)(context.Background(), r.Dir, "src/billing.ts", 2, 3, lines, "Per line.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(got.Notes, "\n"), "Line 3 has uncommitted changes") {
+		t.Errorf("notes %q", got.Notes)
+	}
+	body, err := os.ReadFile(filepath.Join(r.Dir, filepath.FromSlash(got.File)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "- commit ") || strings.Contains(string(body), "no history") {
+		t.Errorf("record lacks the commit of line 2 as source:\n%s", body)
+	}
+	// Only "}" is committed: too short to pick an origin from, it still
+	// gives the commit.
+	got, err = lineRecord(true)(context.Background(), r.Dir, "src/billing.ts", 3, 4, lines, "Closing.")
+	if err != nil || strings.Contains(strings.Join(got.Notes, " "), "no history") {
+		t.Errorf("record of a new line and a committed brace: %+v, %v", got, err)
+	}
+}
+
+func TestJoinInts(t *testing.T) {
+	for want, ns := range map[string][]int{"3": {3}, "3 and 5": {3, 5}, "3, 5 and 8": {3, 5, 8}} {
+		if got := joinInts(ns); got != want {
+			t.Errorf("joinInts(%v) = %q, want %q", ns, got, want)
+		}
+	}
+}

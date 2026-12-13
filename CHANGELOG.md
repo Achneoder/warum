@@ -19,6 +19,9 @@ the JSON output may still change in minor versions; such changes are listed here
 
 - `warum confirm` on a file that is not in the last commit says the lines have no
   history yet, instead of passing on git's error.
+- `warum confirm -m` on a range with uncommitted lines records your words, with the
+  history of the committed lines as sources and a note naming the others. Quoting such a
+  range is still refused.
 
 ## [0.3.0] - 2026-12-13
 

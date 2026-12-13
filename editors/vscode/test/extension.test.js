@@ -317,3 +317,18 @@ test("a story's link records nothing once its file was edited or closed", async 
     2,
   );
 });
+
+test("a story's link records nothing if the file was edited while the story was told", async () => {
+  capabilities = { experimental: { warumStory: true, warumRecord: true } };
+  await extension.activate({ subscriptions: [] });
+  const told = answer;
+  answer = () => {
+    editor.document.version++; // lines inserted above while waiting
+    return told;
+  };
+  await extension.explainLine();
+  const [lens] = extension.storyLenses(opened[0].doc);
+  await extension.recordLines(...lens.command.arguments);
+  assert.equal(requests.length, 1); // the story only
+  assert.match(shown.at(-1), /ask for the story again/);
+});

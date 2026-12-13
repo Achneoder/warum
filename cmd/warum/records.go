@@ -123,9 +123,14 @@ func confirmation(ctx context.Context, path string, start, end int, reason strin
 	if !g.InHead(ctx, rel) {
 		return "", nil, nil, errNoHistory
 	}
-	line, others, err := originLine(ctx, path, start, end)
+	// Own words can stand for lines without history; a quote cannot.
+	own := strings.TrimSpace(reason) != ""
+	line, others, uncommitted, err := originLine(ctx, path, start, end, own)
 	if err != nil {
 		return "", nil, nil, err
+	}
+	if len(uncommitted) > 0 {
+		notes = append(notes, fmt.Sprintf("Line %s has uncommitted changes, so only the history of the other lines is among the sources.", joinInts(uncommitted)))
 	}
 	st, sess, err := explain(ctx, path, line, options{offline: offline, maxDepth: trace.DefaultMaxDepth})
 	if err != nil {
@@ -156,27 +161,41 @@ func confirmation(ctx context.Context, path string, start, end int, reason strin
 // Lines too short to say anything ("}") are not considered. It also returns
 // the other origins found, newest first, to be kept as sources. Lines with
 // uncommitted changes are refused: their reason is not in the history.
-func originLine(ctx context.Context, path string, start, end int) (int, []string, error) {
+// With skip, they are left out instead and returned, unless no line is
+// committed.
+func originLine(ctx context.Context, path string, start, end int, skip bool) (int, []string, []int, error) {
 	if start == end {
-		return start, nil, nil
+		return start, nil, nil, nil
 	}
 	if end-start >= knowledge.MaxAnchorLines {
-		return 0, nil, fmt.Errorf("anchor at most %d lines; link to an ADR for larger reasons", knowledge.MaxAnchorLines)
+		return 0, nil, nil, fmt.Errorf("anchor at most %d lines; link to an ADR for larger reasons", knowledge.MaxAnchorLines)
 	}
 	g, rel, err := locate(ctx, path)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	// One blame for the whole range; the walk past cosmetic commits then
 	// starts from it, sharing what it reads between lines.
 	blamed, err := g.BlameRange(ctx, rel, start, end, trace.BlameOptionsFor(g, ""))
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
+	var uncommitted []int
+	first := 0 // the first committed line
 	for i, b := range blamed {
-		if b.Uncommitted() {
-			return 0, nil, fmt.Errorf("line %d has uncommitted changes; commit them first, or use 'warum add': %w", start+i, errNoHistory)
+		switch {
+		case !b.Uncommitted():
+			if first == 0 {
+				first = start + i
+			}
+		case !skip:
+			return 0, nil, nil, fmt.Errorf("line %d has uncommitted changes, so its history does not explain it; commit it first, or give the reason in your own words", start+i)
+		default:
+			uncommitted = append(uncommitted, start+i)
 		}
+	}
+	if first == 0 {
+		return 0, nil, nil, errNoHistory
 	}
 	type found struct {
 		line int
@@ -187,12 +206,12 @@ func originLine(ctx context.Context, path string, start, end int) (int, []string
 	seen := map[string]bool{}
 	memo := &trace.Memo{}
 	for i := range blamed {
-		if len(history.Normalize(blamed[i].Content)) < 4 {
+		if blamed[i].Uncommitted() || len(history.Normalize(blamed[i].Content)) < 4 {
 			continue
 		}
 		tr, err := trace.Run(ctx, g, rel, start+i, trace.Options{First: &blamed[i], Memo: memo})
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		if seen[tr.Commit.SHA] {
 			continue
@@ -201,14 +220,26 @@ func originLine(ctx context.Context, path string, start, end int) (int, []string
 		origins = append(origins, found{start + i, tr.Commit.AuthorTime, tr.Commit.SHA})
 	}
 	if len(origins) == 0 {
-		return start, nil, nil
+		return first, nil, uncommitted, nil
 	}
 	sort.SliceStable(origins, func(i, j int) bool { return origins[i].when.Before(origins[j].when) })
 	var others []string
 	for i := len(origins) - 1; i > 0; i-- {
 		others = append(others, origins[i].sha)
 	}
-	return origins[0].line, others, nil
+	return origins[0].line, others, uncommitted, nil
+}
+
+// joinInts lists line numbers as "3, 5 and 8".
+func joinInts(ns []int) string {
+	s := make([]string, len(ns))
+	for i, n := range ns {
+		s[i] = strconv.Itoa(n)
+	}
+	if len(s) == 1 {
+		return s[0]
+	}
+	return strings.Join(s[:len(s)-1], ", ") + " and " + s[len(s)-1]
 }
 
 // record anchors a new record to target, saves it and shows it.
