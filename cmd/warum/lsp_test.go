@@ -168,8 +168,8 @@ func TestLSPRecordOfMixedLinesKeepsTheHistoryOfTheCommittedOnes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(got.Notes, "\n"), "Line 3 has uncommitted changes") {
-		t.Errorf("notes %q", got.Notes)
+	if notes := strings.Join(got.Notes, "\n"); !strings.Contains(notes, "Line 3 has uncommitted changes") || strings.Contains(notes, "Quoting") || !strings.Contains(notes, "sources from the oldest origin") {
+		t.Errorf("notes %q, want the uncommitted line named and nothing said to be quoted", got.Notes)
 	}
 	body, err := os.ReadFile(filepath.Join(r.Dir, filepath.FromSlash(got.File)))
 	if err != nil {

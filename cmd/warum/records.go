@@ -139,7 +139,11 @@ func confirmation(ctx context.Context, path string, start, end int, reason strin
 	if st.Origin == nil {
 		return "", nil, nil, errNoHistory
 	}
-	if start != end {
+	switch {
+	case start == end:
+	case own:
+		notes = append(notes, fmt.Sprintf("Taking the sources from the oldest origin among the lines, from line %d, and the later ones.", line))
+	default:
 		notes = append(notes, fmt.Sprintf("Quoting the oldest origin among the lines, from line %d.", line))
 	}
 	text = reason
