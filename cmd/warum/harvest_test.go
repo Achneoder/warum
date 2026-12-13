@@ -40,7 +40,7 @@ func (f *fakeHost) PullRequest(_ context.Context, n int) (*forge.PullRequest, er
 		return nil, err
 	}
 	if title, ok := f.others[n]; ok {
-		return &forge.PullRequest{Number: n, Title: title}, nil
+		return &forge.PullRequest{Number: n, Title: title, State: "merged"}, nil
 	}
 	if n != f.pr.Number {
 		return nil, forge.ErrNotFound

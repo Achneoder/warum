@@ -141,7 +141,12 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		anchor knowledge.Anchor
 	}
 	var todo []pending
+	given := map[int]bool{}
 	for _, n := range take {
+		if given[n] {
+			continue // named twice: recorded once
+		}
+		given[n] = true
 		c, ok := byN[n]
 		if !ok {
 			_, _ = fmt.Fprintf(stderr, "warum harvest: %s has no answered discussion %d on lines of the new code\n", refOf(p), n)
@@ -255,19 +260,17 @@ func listCandidates(w io.Writer, p *forge.PullRequest, cands []harvest.Candidate
 // tells whether it can be recorded: its lines are here unchanged, and it
 // is not recorded yet (as recordedAs).
 func printCandidate(w io.Writer, c harvest.Candidate, recordedAs string) bool {
-	takeable := false
 	where := "(not found in the working tree)"
 	if c.Location.State != knowledge.Lost {
 		where = fmt.Sprintf("%s:%s", render.Sanitize(c.Location.Path), lineSpan(c.Location.Start, c.Location.End))
-		switch {
-		case recordedAs != "":
-			where += "  (already recorded as " + recordedAs + ")"
-		case c.Location.State == knowledge.Changed:
+		if c.Location.State == knowledge.Changed {
 			where += "  (edited since the review)"
-		default:
-			takeable = true
 		}
 	}
+	if recordedAs != "" {
+		where += "  (already recorded as " + recordedAs + ")"
+	}
+	takeable := c.Location.State == knowledge.Current && recordedAs == ""
 	var flags []string
 	switch {
 	case c.Followed:

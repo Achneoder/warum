@@ -27,6 +27,7 @@ func mergedRepo(t *testing.T) (*gittest.Repo, *fakeHost) {
 	r.Write("docs/b.md", "b")
 	r.Commit("docs: b (#600)")
 	host.others = map[int]string{500: "Docs"}
+	host.pr.State = "merged"
 	return r, host
 }
 
@@ -159,6 +160,46 @@ func TestScanLeavesOutDiscussionsOnLinesEditedSinceAndPullRequestsNamedTwice(t *
 	}
 	if !slices.Equal(host.asked, []int{412, 600, 500}) {
 		t.Errorf("asked for %v, want each pull request once", host.asked)
+	}
+}
+
+func TestScanLeavesOutPullRequestsThatWereNotMerged(t *testing.T) {
+	_, host := mergedRepo(t)
+	host.pr.State = "closed"
+	out, errOut, code := runCmd(t, "harvest", "--scan")
+	if code != 0 || strings.Contains(out, "[1]") || !strings.Contains(errOut, "skipped #412: not merged") {
+		t.Errorf("exit %d:\n%s\n%s", code, out, errOut)
+	}
+}
+
+func TestHarvestRecordsADiscussionNamedTwiceOnce(t *testing.T) {
+	r, _ := reviewedRepo(t)
+	if _, errOut, code := runCmd(t, "harvest", "412", "1", "1"); code != 0 {
+		t.Fatal(errOut)
+	}
+	if n := len(records(t, r)); n != 1 {
+		t.Errorf("records = %d, want 1", n)
+	}
+}
+
+func TestHarvestShowsARecordedDiscussionWhoseLinesChangedAsBoth(t *testing.T) {
+	r, _ := reviewedRepo(t)
+	if _, errOut, code := runCmd(t, "harvest", "412", "1"); code != 0 {
+		t.Fatal(errOut)
+	}
+	id := records(t, r)[0].ID
+	r.Write("src/billing.ts",
+		"export function total(items) {",
+		"  return items.reduce((s, i) => s + roundLine(i), 0);",
+		"}")
+	out, _, _ := runCmd(t, "harvest", "412")
+	if !strings.Contains(out, "(edited since the review)  (already recorded as "+id+")") {
+		t.Errorf("edited lines: %s", out)
+	}
+	r.Remove("src/billing.ts")
+	out, _, _ = runCmd(t, "harvest", "412", "--all")
+	if !strings.Contains(out, "(not found in the working tree)  (already recorded as "+id+")") {
+		t.Errorf("removed lines: %s", out)
 	}
 }
 

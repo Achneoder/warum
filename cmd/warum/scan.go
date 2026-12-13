@@ -83,6 +83,11 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 			continue
 		}
 		failures = 0
+		if p.State != "merged" {
+			// A commit may name a pull request that was never merged.
+			_, _ = fmt.Fprintf(stderr, "warum harvest: skipped %s: not merged\n", refOf(p))
+			continue
+		}
 		read++
 		fix := &harvest.Fix{Ends: []string{p.MergeCommit, p.Head}, Read: revisions(g, provider)}
 		var takeable []harvest.Candidate

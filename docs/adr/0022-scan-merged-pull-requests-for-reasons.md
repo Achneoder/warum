@@ -19,7 +19,8 @@ requests one number at a time does not happen.
   the merge and squash commits the code host writes, as the story finds them. That
   costs no request, works the same on every supported host, and with paths reads only
   the pull requests that changed them. Pull requests merged by rebase are not found;
-  `warum harvest <pull request>` still takes them.
+  `warum harvest <pull request>` still takes them. A commit may also name a pull request that
+  was never merged (a revert, say): only those the host says are merged are read.
 - At most 30 pull requests by default (`--limit`, at most 200), newest first: each costs
   a few requests to the code host, and responses are cached. A pull request the host
   does not know is skipped with a note; after three failures in a row the scan stops,
