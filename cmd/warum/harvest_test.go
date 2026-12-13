@@ -16,10 +16,15 @@ import (
 	"github.com/Achneoder/warum/internal/knowledge"
 )
 
-// fakeHost is a code host with one pull request.
+// fakeHost is a code host with one pull request, and optionally others.
 type fakeHost struct {
 	pr       forge.PullRequest
 	comments []forge.ReviewComment
+	// others are more pull requests without review comments, by number;
+	// failing ones answer with their error.
+	others  map[int]string
+	failing map[int]error
+	asked   []int
 }
 
 func (f *fakeHost) Repo() forge.Repo {
@@ -30,6 +35,13 @@ func (f *fakeHost) PullRequestsForCommit(context.Context, string) ([]forge.PullR
 }
 
 func (f *fakeHost) PullRequest(_ context.Context, n int) (*forge.PullRequest, error) {
+	f.asked = append(f.asked, n)
+	if err := f.failing[n]; err != nil {
+		return nil, err
+	}
+	if title, ok := f.others[n]; ok {
+		return &forge.PullRequest{Number: n, Title: title}, nil
+	}
 	if n != f.pr.Number {
 		return nil, forge.ErrNotFound
 	}
@@ -38,6 +50,9 @@ func (f *fakeHost) PullRequest(_ context.Context, n int) (*forge.PullRequest, er
 }
 
 func (f *fakeHost) ReviewComments(_ context.Context, n int) ([]forge.ReviewComment, error) {
+	if _, ok := f.others[n]; ok {
+		return nil, nil
+	}
 	if n != f.pr.Number {
 		return nil, forge.ErrNotFound
 	}

@@ -562,3 +562,45 @@ func TestSameChangeRecognisesACommitCopiedOntoAnotherBranch(t *testing.T) {
 		t.Error("different, unknown or unnamed commits are the same change")
 	}
 }
+
+func TestLogListsTheFirstParentLineNewestFirst(t *testing.T) {
+	r := gittest.New(t)
+	g, err := Open(context.Background(), r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := g.Log(context.Background(), 10, nil); err != nil || len(got) != 0 {
+		t.Fatalf("empty repository: %v, %v", got, err)
+	}
+	r.Write("a.go", "package a")
+	r.Commit("feat: a")
+	r.Git("checkout", "-q", "-b", "topic")
+	r.Write("b.go", "package b")
+	r.Commit("feat: b on a branch")
+	r.Git("checkout", "-q", "-")
+	r.Git("merge", "-q", "--no-ff", "-m", "Merge pull request #7 from acme/topic\n\nAdd b", "topic")
+	r.Write("-c.go", "package c")
+	r.Commit("fix: c (#8)\n\nWith a body.\nOf two lines.")
+
+	got, err := g.Log(context.Background(), 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subjects []string
+	for _, c := range got {
+		subjects = append(subjects, c.Subject)
+	}
+	if strings.Join(subjects, " | ") != "fix: c (#8) | Merge pull request #7 from acme/topic | feat: a" {
+		t.Errorf("subjects = %q", subjects)
+	}
+	if got[0].Body != "With a body.\nOf two lines." || got[1].Body != "Add b" || !IsSHA(got[0].SHA) {
+		t.Errorf("commits = %+v", got[:2])
+	}
+	if got, _ := g.Log(context.Background(), 1, nil); len(got) != 1 {
+		t.Errorf("max 1: %d commits", len(got))
+	}
+	got, err = g.Log(context.Background(), 10, []string{"-c.go"})
+	if err != nil || len(got) != 1 || got[0].Subject != "fix: c (#8)" {
+		t.Errorf("for -c.go: %+v, %v", got, err)
+	}
+}

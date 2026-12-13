@@ -14,6 +14,11 @@ the JSON output may still change in minor versions; such changes are listed here
   Here** to the context menu and a link at the top of each story. An empty reason quotes
   the commit, as `warum confirm` does; lines without history yet take your own words
   ([ADR 0021](docs/adr/0021-record-a-reason-from-the-editor.md)).
+- `warum harvest --scan [<path>...]` lists the review discussions worth recording of
+  the pull requests merged last, found in the history of HEAD (`--limit`, default 30)
+  ([ADR 0022](docs/adr/0022-scan-merged-pull-requests-for-reasons.md)).
+- `warum harvest` marks discussions that are already recorded and does not record them
+  twice.
 
 ### Changed
 

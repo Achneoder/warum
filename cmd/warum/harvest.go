@@ -35,19 +35,34 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	all := fs.Bool("all", false, "list every answered discussion, also those started by a bot or on lines not found")
 	reason := fs.String("m", "", "your summary of the reason, instead of quoting the discussion (one discussion only)")
 	noCache := fs.Bool("no-cache", false, "do not read or write cached code host responses")
+	scan := fs.Bool("scan", false, "list the discussions worth recording of the latest merged pull requests, optionally of those that changed the given paths")
+	limit := fs.Int("limit", defaultScanLimit, fmt.Sprintf("with --scan, how many pull requests to read (at most %d)", maxScanLimit))
 	fs.Usage = func() {
 		_, _ = fmt.Fprintln(stderr, "Usage: warum harvest [--all] <pull request>")
 		_, _ = fmt.Fprintln(stderr, "       warum harvest <pull request> <discussion>... [-m <reason>]")
+		_, _ = fmt.Fprintln(stderr, "       warum harvest --scan [--limit <n>] [<path>...]")
 		_, _ = fmt.Fprintln(stderr, "\nLists review discussions of a pull request that a person started on")
 		_, _ = fmt.Fprintln(stderr, "lines and someone else answered, with where those lines are now, also")
 		_, _ = fmt.Fprintln(stderr, "when the pull request changed them in answer. Given discussion numbers,")
 		_, _ = fmt.Fprintln(stderr, "records each as the reason for those lines, quoting it unless -m gives")
-		_, _ = fmt.Fprintln(stderr, "your own words.")
+		_, _ = fmt.Fprintln(stderr, "your own words. --scan lists them for the pull requests merged last,")
+		_, _ = fmt.Fprintln(stderr, "found in the history of HEAD.")
 		fs.PrintDefaults()
 	}
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
 		return usageExit(err)
+	}
+	if *scan {
+		switch {
+		case *all || *reason != "":
+			_, _ = fmt.Fprintln(stderr, "warum harvest: --scan lists; it takes neither --all nor -m")
+			return 2
+		case *limit < 1 || *limit > maxScanLimit:
+			_, _ = fmt.Fprintf(stderr, "warum harvest: --limit is between 1 and %d\n", maxScanLimit)
+			return 2
+		}
+		return runScan(ctx, positional, *limit, *noCache, stdout, stderr)
 	}
 	if len(positional) == 0 {
 		fs.Usage()
@@ -97,10 +112,11 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	fix := &harvest.Fix{Ends: []string{p.MergeCommit, p.Head}, Read: revisions(g, provider)}
 	threads := harvest.Threads(comments)
 	answered := harvest.Answered(threads)
+	recorded := recordedDiscussions(store)
 
 	if len(take) == 0 {
 		cands := harvest.Candidates(ctx, threads, src, fix, *all)
-		listCandidates(stdout, p, cands, *all)
+		listCandidates(stdout, p, cands, *all, recorded)
 		if more := len(answered) - len(cands); more > 0 {
 			_, _ = fmt.Fprintf(stdout, "\n%d more answered discussion(s) started by a bot or on lines not found in the working tree: warum harvest %d --all\n", more, pr)
 		}
@@ -129,6 +145,10 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		c, ok := byN[n]
 		if !ok {
 			_, _ = fmt.Fprintf(stderr, "warum harvest: %s has no answered discussion %d on lines of the new code\n", refOf(p), n)
+			return 1
+		}
+		if id, ok := recorded[c.Root().URL]; ok {
+			_, _ = fmt.Fprintf(stderr, "warum harvest: discussion %d is already recorded as %s\n", n, id)
 			return 1
 		}
 		c = harvest.Locate(ctx, c, src, fix)
@@ -208,7 +228,7 @@ func stateText(s knowledge.State) string {
 	return "cannot be found in the working tree"
 }
 
-func listCandidates(w io.Writer, p *forge.PullRequest, cands []harvest.Candidate, all bool) {
+func listCandidates(w io.Writer, p *forge.PullRequest, cands []harvest.Candidate, all bool, recorded map[string]string) {
 	title := render.Sanitize(p.Title)
 	if len(cands) == 0 {
 		what := "answered discussions on code that landed"
@@ -221,42 +241,72 @@ func listCandidates(w io.Writer, p *forge.PullRequest, cands []harvest.Candidate
 	_, _ = fmt.Fprintf(w, "Review discussions of %s %q:\n", refOf(p), title)
 	takeable := 0
 	for _, c := range cands {
-		where := "(not found in the working tree)"
-		if c.Location.State != knowledge.Lost {
-			where = fmt.Sprintf("%s:%s", render.Sanitize(c.Location.Path), lineSpan(c.Location.Start, c.Location.End))
-			if c.Location.State == knowledge.Changed {
-				where += "  (edited since the review)"
-			} else {
-				takeable++
-			}
+		if printCandidate(w, c, recorded[c.Root().URL]) {
+			takeable++
 		}
-		var flags []string
-		switch {
-		case c.Followed:
-			flags = append(flags, "the pull request changed these lines after the review; shown as it left them")
-		case c.Outdated:
-			flags = append(flags, "the pull request changed these lines afterwards")
-		}
-		if c.Root().AuthorIsBot {
-			flags = append(flags, "started by a bot")
-		}
-		_, _ = fmt.Fprintf(w, "\n  [%d] %s\n", c.N, where)
-		if len(flags) > 0 {
-			_, _ = fmt.Fprintf(w, "      (%s)\n", strings.Join(flags, "; "))
-		}
-		for i, cm := range c.Comments {
-			if i == maxHarvestComments {
-				_, _ = fmt.Fprintf(w, "      … %d more\n", len(c.Comments)-i)
-				break
-			}
-			_, _ = fmt.Fprintf(w, "      %s: %s\n", render.Sanitize(cm.Author), excerptLine(cm.Body, excerptWidth))
-		}
-		_, _ = fmt.Fprintf(w, "      %s\n", render.Sanitize(c.Root().URL))
 	}
 	if takeable > 0 {
 		_, _ = fmt.Fprintf(w, "\nRecord one as the lines' reason: warum harvest %d <number>\n", p.Number)
 		_, _ = fmt.Fprintln(w, "It quotes the discussion; add -m to word the reason yourself.")
 	}
+}
+
+// printCandidate shows one discussion and where its lines are now, and
+// tells whether it can be recorded: its lines are here unchanged, and it
+// is not recorded yet (as recordedAs).
+func printCandidate(w io.Writer, c harvest.Candidate, recordedAs string) bool {
+	takeable := false
+	where := "(not found in the working tree)"
+	if c.Location.State != knowledge.Lost {
+		where = fmt.Sprintf("%s:%s", render.Sanitize(c.Location.Path), lineSpan(c.Location.Start, c.Location.End))
+		switch {
+		case recordedAs != "":
+			where += "  (already recorded as " + recordedAs + ")"
+		case c.Location.State == knowledge.Changed:
+			where += "  (edited since the review)"
+		default:
+			takeable = true
+		}
+	}
+	var flags []string
+	switch {
+	case c.Followed:
+		flags = append(flags, "the pull request changed these lines after the review; shown as it left them")
+	case c.Outdated:
+		flags = append(flags, "the pull request changed these lines afterwards")
+	}
+	if c.Root().AuthorIsBot {
+		flags = append(flags, "started by a bot")
+	}
+	_, _ = fmt.Fprintf(w, "\n  [%d] %s\n", c.N, where)
+	if len(flags) > 0 {
+		_, _ = fmt.Fprintf(w, "      (%s)\n", strings.Join(flags, "; "))
+	}
+	for i, cm := range c.Comments {
+		if i == maxHarvestComments {
+			_, _ = fmt.Fprintf(w, "      … %d more\n", len(c.Comments)-i)
+			break
+		}
+		_, _ = fmt.Fprintf(w, "      %s: %s\n", render.Sanitize(cm.Author), excerptLine(cm.Body, excerptWidth))
+	}
+	_, _ = fmt.Fprintf(w, "      %s\n", render.Sanitize(c.Root().URL))
+	return takeable
+}
+
+// recordedDiscussions maps the sources of the records here to the id of a
+// record that names them, so that a discussion is not recorded twice.
+// Records that cannot be read are left out: they name nothing for sure.
+func recordedDiscussions(store *knowledge.Store) map[string]string {
+	recs, _, _ := store.Load()
+	out := map[string]string{}
+	for _, r := range recs {
+		for _, src := range r.Sources {
+			if _, ok := out[src]; !ok {
+				out[src] = r.ID
+			}
+		}
+	}
+	return out
 }
 
 // excerptLine shortens a comment to one line.

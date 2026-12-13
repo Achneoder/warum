@@ -101,6 +101,7 @@ warum list [<path>]                         show all records and whether their c
 warum check [--staged] [<base>]             report changes to code that has a recorded reason
 warum keep <id> [<path>:<line>[-<end>]]     the reason still holds: anchor it to the code as it is now
 warum harvest <pull request> [<n>...]       keep what review discussions explained
+warum harvest --scan [<path>...]            find such discussions in the pull requests merged last
 warum lsp [--offline]                       show reasons and stories in editors (Language Server Protocol, stdio)
 warum mcp                                   serve read-only tools to AI agents (MCP, stdio)
 ```
@@ -174,6 +175,18 @@ your own words with `-m`), if the lines are still there unchanged. When the pull
 changed the lines in answer, the discussion is followed to what it made of them
 ([ADR 0017](docs/adr/0017-follow-reviewed-lines-through-the-fix.md)). `--all` also lists
 discussions started by a bot and those whose lines are not found.
+
+To find such discussions without knowing the pull requests, scan the ones merged last:
+
+```console
+$ warum harvest --scan src/billing
+```
+
+It reads the latest 30 pull requests found in the history of HEAD (`--limit` for more),
+only those that changed the given paths, and lists the discussions you could record,
+leaving out those already recorded. It records nothing itself: record the ones worth
+keeping with `warum harvest <pull request> <number>`
+([ADR 0022](docs/adr/0022-scan-merged-pull-requests-for-reasons.md)).
 
 On GitLab, give the merge request as `!412`.
 

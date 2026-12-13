@@ -23,3 +23,4 @@
 | [0019](0019-link-tracker-items-by-pattern.md)               | Link tracker items by pattern                                | accepted |
 | [0020](0020-ask-for-a-line-s-story-in-the-editor.md)        | Ask for a line's story in the editor                         | accepted |
 | [0021](0021-record-a-reason-from-the-editor.md)             | Record a reason from the editor                              | accepted |
+| [0022](0022-scan-merged-pull-requests-for-reasons.md)       | Scan merged pull requests for reasons                        | accepted |
