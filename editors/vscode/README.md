@@ -44,7 +44,8 @@ To check the downloads: every archive has a build attestation
 checksum of every file, the `.vsix` included (`sha256sum -c SHA256SUMS --ignore-missing`).
 
 Use the extension with the `warum` of the same release. The story of a line needs a
-`warum` v0.3.0 or later; with an older one the command asks you to update.
+`warum` v0.3.0 or later, recording a reason v0.4.0 or later; with an older one the
+command asks you to update.
 
 ## Settings
 

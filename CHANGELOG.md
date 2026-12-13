@@ -7,6 +7,8 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
 ### Added
 
 - Record why lines are there from the editor: the language server answers
@@ -81,7 +83,8 @@ The first release.
 - Code hosts: GitHub, GitLab (also self-hosted), Gitea and Forgejo (also self-hosted)
   and Bitbucket Cloud. Credentials are sent only to their own host.
 
-[Unreleased]: https://github.com/Achneoder/warum/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Achneoder/warum/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Achneoder/warum/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Achneoder/warum/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Achneoder/warum/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Achneoder/warum/releases/tag/v0.1.0
