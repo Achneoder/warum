@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -294,5 +295,61 @@ func TestStoryOfAnEmptiedOrTooLargeBufferIsNotToldFromDisk(t *testing.T) {
 	}
 	if q := tl.questions(); len(q) != 0 {
 		t.Errorf("told the story of the file on disk instead: %v", q)
+	}
+}
+
+func TestAStoryIsNotReturnedWhenTheFileWasSavedMeanwhile(t *testing.T) {
+	b := newBilling(t, "Rounded per line item.")
+	tl := &teller{wait: make(chan struct{}), started: make(chan struct{}, 1)}
+	c := start(t, &Server{Story: tl.story})
+	c.initialize(b.repo.Dir)
+
+	id := c.ask("warum/story", storyParams(b.uri, 4))
+	tl.waitStarted(t)
+	// Saved with a line above: line 4 is another line now.
+	b.repo.Write("tax.go", append([]string{"// new"}, taxLines...)...)
+	close(tl.wait)
+	r := c.await(id, "warum/story")
+	if r.Error == nil || r.Error.Code != codeContentModified {
+		t.Errorf("story of a file saved meanwhile: %+v, want content modified", r)
+	}
+}
+
+func TestAStorySlotIsFreeAsSoonAsTheAnswerArrives(t *testing.T) {
+	b := newBilling(t, "Rounded per line item.")
+	tl := &teller{}
+
+	// One story held in the background, then one after another in the
+	// other slot, each asked the moment the last one is answered.
+	held := &teller{wait: make(chan struct{}), started: make(chan struct{}, 1)}
+	c2 := start(t, &Server{Story: func(ctx context.Context, root, path string, line int) (string, error) {
+		if line == 1 {
+			return held.story(ctx, root, path, line)
+		}
+		return tl.story(ctx, root, path, line)
+	}})
+	c2.initialize(b.repo.Dir)
+	c2.ask("warum/story", storyParams(b.uri, 1))
+	held.waitStarted(t)
+	for i := range 200 {
+		for range maxStories - 1 {
+			if r := c2.request("warum/story", storyParams(b.uri, 4)); r.Error != nil {
+				t.Fatalf("story %d right after the last answer: %+v", i, r.Error)
+			}
+		}
+	}
+	close(held.wait)
+}
+
+func TestAFileWarumCannotReadIsNotCalledUnsaved(t *testing.T) {
+	b := newBilling(t, "Rounded per line item.")
+	if err := os.Symlink(filepath.Join(b.repo.Dir, "tax.go"), filepath.Join(b.repo.Dir, "link.go")); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	c := start(t, &Server{Story: (&teller{}).story})
+	c.initialize(b.repo.Dir)
+	r := c.request("warum/story", storyParams(uriFromPath(filepath.Join(b.repo.Dir, "link.go")), 1))
+	if r.Error == nil || !strings.Contains(r.Error.Message, "symbolic link") {
+		t.Errorf("story of a symbolic link: %+v, want a refusal that names the reason", r)
 	}
 }

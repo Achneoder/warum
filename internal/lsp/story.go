@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Achneoder/warum/internal/knowledge"
@@ -42,7 +43,7 @@ func (s *Server) story(id json.RawMessage, p hoverParams) *rpcError {
 	}
 	saved, ok := d.repo.store.Lines(d.path)
 	if !ok {
-		return &rpcError{Code: codeRequestFailed, Message: "This file is not saved in the repository yet, so it has no history."}
+		return &rpcError{Code: codeRequestFailed, Message: "warum cannot read this file: it is a symbolic link, larger than 8 MiB, or not readable."}
 	}
 	line := p.Position.Line + 1
 	switch {
@@ -68,28 +69,34 @@ func (s *Server) story(id json.RawMessage, p hoverParams) *rpcError {
 	s.storyCancel[key] = cancel
 	s.mu.Unlock()
 
-	root, path := d.repo.git.Root, d.path
+	root, path, store := d.repo.git.Root, d.path, d.repo.store
 	s.stories.Add(1)
 	go func() {
 		defer s.stories.Done()
-		defer func() { <-s.storySlots }()
-		defer func() {
-			s.mu.Lock()
-			delete(s.storyCancel, key)
-			s.mu.Unlock()
-			cancel()
-		}()
 		text, err := s.Story(ctx, root, path, line)
+		var res any
+		var rerr *rpcError
 		switch {
 		case ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled):
-			s.reply(id, nil, &rpcError{Code: codeCancelled, Message: "cancelled"})
+			rerr = &rpcError{Code: codeCancelled, Message: "cancelled"}
 		case ctx.Err() != nil:
-			s.reply(id, nil, &rpcError{Code: codeRequestFailed, Message: "Telling the story took too long; try again, or run warum in a terminal."})
+			rerr = &rpcError{Code: codeRequestFailed, Message: "Telling the story took too long; try again, or run warum in a terminal."}
 		case err != nil:
-			s.reply(id, nil, &rpcError{Code: codeRequestFailed, Message: render.Sanitize(err.Error())})
+			rerr = &rpcError{Code: codeRequestFailed, Message: render.Sanitize(err.Error())}
+		case !sameLines(store, path, saved):
+			// Saved meanwhile: the story may be of another line now.
+			rerr = &rpcError{Code: codeContentModified, Message: "The file was saved while its story was told; ask again."}
 		default:
-			s.reply(id, storyResult{Path: path, Line: line, Text: text}, nil)
+			res = storyResult{Path: path, Line: line, Text: text}
 		}
+		// Free the slot and the request id before answering: the client may
+		// ask again as soon as it has the answer.
+		s.mu.Lock()
+		delete(s.storyCancel, key)
+		s.mu.Unlock()
+		cancel()
+		<-s.storySlots
+		s.reply(id, res, rerr)
 	}()
 	return nil
 }
@@ -103,4 +110,10 @@ func (s *Server) cancelStory(id json.RawMessage) {
 	if cancel != nil {
 		cancel()
 	}
+}
+
+// sameLines reports whether the file at path still has the given lines.
+func sameLines(store *knowledge.Store, path string, lines []string) bool {
+	now, ok := store.Lines(path)
+	return ok && slices.Equal(now, lines)
 }

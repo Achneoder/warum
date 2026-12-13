@@ -26,7 +26,8 @@ of the mouse. That still holds. What is missing is a way to ask for it.
   the unsaved changes added or edited has no history yet, and the request is refused
   with that reason instead of telling the story of whatever line has its number on disk.
   An open buffer always counts, even an emptied one; one too large to compare is
-  refused.
+  refused. If the file is saved while its story is told, the line may have moved, and
+  the client is asked to try again instead of getting the story of another line.
 - Stories are told in the background, so hovers and diagnostics are answered meanwhile.
   At most two at a time, each for at most a minute; the client can cancel one
   (`$/cancelRequest`), and the shutdown request stops those still being told.

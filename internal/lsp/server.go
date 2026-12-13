@@ -55,13 +55,14 @@ type Server struct {
 var ErrExitWithoutShutdown = errors.New("exit without shutdown")
 
 const (
-	codeParseError     = -32700
-	codeInvalidRequest = -32600
-	codeMethodNotFound = -32601
-	codeInvalidParams  = -32602
-	codeNotInitialized = -32002
-	codeRequestFailed  = -32803
-	codeCancelled      = -32800
+	codeParseError      = -32700
+	codeInvalidRequest  = -32600
+	codeMethodNotFound  = -32601
+	codeInvalidParams   = -32602
+	codeNotInitialized  = -32002
+	codeRequestFailed   = -32803
+	codeCancelled       = -32800
+	codeContentModified = -32801
 )
 
 type message struct {
