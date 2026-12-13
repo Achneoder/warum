@@ -31,13 +31,15 @@ type client struct {
 	// diags holds the latest diagnostics published per document.
 	diags map[string][]diagnostic
 	logs  []string
+	// answers holds responses that arrived while waiting for another.
+	answers map[int]response
 }
 
 func start(t *testing.T, s *Server) *client {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	c := &client{t: t, in: inW, out: make(chan []byte, 1<<10), done: make(chan error, 1), diags: map[string][]diagnostic{}}
+	c := &client{t: t, in: inW, out: make(chan []byte, 1<<10), done: make(chan error, 1), diags: map[string][]diagnostic{}, answers: map[int]response{}}
 	// Read all the time, as editors do: the server blocks while its output
 	// is not read.
 	go func() {
@@ -86,9 +88,25 @@ type response struct {
 // everything caused by earlier messages has arrived by then.
 func (c *client) request(method string, params any) response {
 	c.t.Helper()
+	return c.await(c.ask(method, params), method)
+}
+
+// ask sends a request without waiting for its response.
+func (c *client) ask(method string, params any) int {
+	c.t.Helper()
 	c.nextID++
-	id := c.nextID
-	c.send(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	c.send(map[string]any{"jsonrpc": "2.0", "id": c.nextID, "method": method, "params": params})
+	return c.nextID
+}
+
+// await reads until the response to request id, keeping the responses to
+// other requests for later.
+func (c *client) await(id int, method string) response {
+	c.t.Helper()
+	if r, ok := c.answers[id]; ok {
+		delete(c.answers, id)
+		return r
+	}
 	for {
 		var body []byte
 		select {
@@ -123,6 +141,8 @@ func (c *client) request(method string, params any) response {
 			c.logs = append(c.logs, string(msg.Params))
 		case msg.ID != nil && *msg.ID == id:
 			return msg.response
+		case msg.ID != nil:
+			c.answers[*msg.ID] = msg.response
 		}
 	}
 }

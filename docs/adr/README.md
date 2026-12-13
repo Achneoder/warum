@@ -21,3 +21,4 @@
 | [0017](0017-follow-reviewed-lines-through-the-fix.md)       | Follow reviewed lines through the fix                        | accepted |
 | [0018](0018-release-binaries-with-provenance.md)            | Release binaries with provenance                             | accepted |
 | [0019](0019-link-tracker-items-by-pattern.md)               | Link tracker items by pattern                                | accepted |
+| [0020](0020-ask-for-a-line-s-story-in-the-editor.md)        | Ask for a line's story in the editor                         | accepted |

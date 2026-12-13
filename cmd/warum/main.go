@@ -40,7 +40,7 @@ Usage:
   warum check [--staged] [<base>]
   warum keep <id> [<path>:<line>[-<end>]]
   warum mcp [--offline]
-  warum lsp
+  warum lsp [--offline]
 
 The first form shows the reasons recorded for the line, then follows the
 line back past commits that only reformatted or moved it to the commit that
