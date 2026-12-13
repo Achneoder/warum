@@ -401,20 +401,45 @@ func parseTarget(s string) (string, int, error) {
 }
 
 // parseInterspersed allows flags after positional arguments, as in
-// "warum src/a.go:12 --json".
+// "warum src/a.go:12 --json". After "--", everything is positional, as
+// usual: "warum harvest --scan -- -a.go -b.go".
 func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	var positional []string
 	for {
 		if err := fs.Parse(args); err != nil {
 			return nil, err
 		}
-		args = fs.Args()
-		if len(args) == 0 {
+		rest := fs.Args()
+		if ended(fs, args[:len(args)-len(rest)]) {
+			return append(positional, rest...), nil
+		}
+		if len(rest) == 0 {
 			return positional, nil
 		}
-		positional = append(positional, args[0])
-		args = args[1:]
+		positional = append(positional, rest[0])
+		args = rest[1:]
 	}
+}
+
+// ended tells whether the arguments fs.Parse consumed end with the "--"
+// that ends the flags, not with "--" as the value of a flag ("-m --"). It
+// walks them as fs.Parse did, skipping the value of each flag that takes
+// one, even a value that looks like a flag ("-m -m --").
+func ended(fs *flag.FlagSet, consumed []string) bool {
+	// fs.Parse stops right after the "--" that ends the flags, and before
+	// the first positional argument: what it consumed are flags, their
+	// values and that "--". A flag given as "-m=x" names no flag here.
+	for i := 0; i < len(consumed); i++ {
+		if consumed[i] == "--" {
+			return true
+		}
+		if f := fs.Lookup(strings.TrimLeft(consumed[i], "-")); f != nil {
+			if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+				i++ // its value
+			}
+		}
+	}
+	return false
 }
 
 func buildVersion() string {

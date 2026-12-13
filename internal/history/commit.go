@@ -77,3 +77,35 @@ func (g *Git) Commit(ctx context.Context, sha string) (*Commit, error) {
 	}
 	return c, nil
 }
+
+// MaxLog is the most commits worth reading back for pull requests.
+const MaxLog = 5000
+
+// Log lists the subjects and messages of the commits on the first-parent
+// line of HEAD, newest first, at most limit. With paths, only
+// commits that changed them are listed. A repository without commits has
+// none.
+func (g *Git) Log(ctx context.Context, limit int, paths []string) ([]Commit, error) {
+	if g.Head(ctx) == "" {
+		return nil, nil
+	}
+	args := []string{"log", "--first-parent", "--no-show-signature", "-z",
+		"--max-count=" + strconv.Itoa(limit), "--format=%H%x00%s%x00%b", "HEAD", "--"}
+	args = append(args, paths...)
+	out, err := g.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	// -z ends each commit with a NUL; with the two NULs of the format,
+	// that is three fields per commit.
+	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	var commits []Commit
+	for i := 0; i+2 < len(fields); i += 3 {
+		sha := strings.TrimSpace(fields[i])
+		if !IsSHA(sha) {
+			return nil, fmt.Errorf("unexpected output listing commits")
+		}
+		commits = append(commits, Commit{SHA: sha, Subject: fields[i+1], Body: strings.TrimSpace(fields[i+2])})
+	}
+	return commits, nil
+}
