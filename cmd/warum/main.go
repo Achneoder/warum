@@ -422,25 +422,24 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 }
 
 // ended tells whether the arguments fs.Parse consumed end with the "--"
-// that ends the flags, not with "--" as the value of a flag ("-m --").
+// that ends the flags, not with "--" as the value of a flag ("-m --"). It
+// walks them as fs.Parse did, skipping the value of each flag that takes
+// one, even a value that looks like a flag ("-m -m --").
 func ended(fs *flag.FlagSet, consumed []string) bool {
-	n := len(consumed)
-	if n == 0 || consumed[n-1] != "--" {
-		return false
+	// fs.Parse stops right after the "--" that ends the flags, and before
+	// the first positional argument: what it consumed are flags, their
+	// values and that "--". A flag given as "-m=x" names no flag here.
+	for i := 0; i < len(consumed); i++ {
+		if consumed[i] == "--" {
+			return true
+		}
+		if f := fs.Lookup(strings.TrimLeft(consumed[i], "-")); f != nil {
+			if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+				i++ // its value
+			}
+		}
 	}
-	if n == 1 {
-		return true
-	}
-	if !strings.HasPrefix(consumed[n-2], "-") {
-		return true
-	}
-	// "-m=--" names no flag, so it ends the flags too.
-	f := fs.Lookup(strings.TrimLeft(consumed[n-2], "-"))
-	if f == nil {
-		return true
-	}
-	b, ok := f.Value.(interface{ IsBoolFlag() bool })
-	return ok && b.IsBoolFlag()
+	return false
 }
 
 func buildVersion() string {

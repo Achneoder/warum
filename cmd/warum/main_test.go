@@ -62,6 +62,9 @@ func TestEverythingAfterTheFlagTerminatorIsPositional(t *testing.T) {
 		{[]string{"-m", "--", "x", "--json"}, "x", "--", true},
 		{[]string{"-m=--", "--", "-x"}, "-x", "--", false},
 		{[]string{"-m", "m", "--", "-x", "--json"}, "-x --json", "m", false},
+		// A value that looks like a flag is still a value.
+		{[]string{"-m", "-m", "--", "412", "--json"}, "412 --json", "-m", false},
+		{[]string{"-m", "--json", "--json"}, "", "--json", true},
 	} {
 		fs := flag.NewFlagSet("t", flag.ContinueOnError)
 		asJSON := fs.Bool("json", false, "")
