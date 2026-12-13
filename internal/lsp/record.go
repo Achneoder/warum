@@ -60,18 +60,9 @@ func (s *Server) record(id json.RawMessage, p recordParams) *rpcError {
 		return rerr
 	}
 	const unsaved = "These lines have unsaved changes. Save the file first, so that the reason is anchored to what everyone will see."
-	start, rerr := savedLine(d, saved, open, first, unsaved)
+	start, rerr := savedLines(d, saved, open, first, last, unsaved)
 	if rerr != nil {
 		return rerr
-	}
-	for l := first + 1; l <= last; l++ {
-		got, rerr := savedLine(d, saved, open, l, unsaved)
-		if rerr != nil {
-			return rerr
-		}
-		if got != start+l-first {
-			return &rpcError{Code: codeRequestFailed, Message: unsaved}
-		}
 	}
 	end := start + last - first
 

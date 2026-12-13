@@ -84,16 +84,22 @@ func (s *Server) target(uri string) (d *document, saved []string, open bool, rer
 // file. An open buffer is what the user sees, even when it is empty; a line
 // the buffer added or edited is refused with unsaved.
 func savedLine(d *document, saved []string, open bool, line int, unsaved string) (int, *rpcError) {
+	return savedLines(d, saved, open, line, line, unsaved)
+}
+
+// savedLines is savedLine for the lines first..last, which must stay
+// together in the saved file.
+func savedLines(d *document, saved []string, open bool, first, last int, unsaved string) (int, *rpcError) {
 	if open {
-		if l, ok := knowledge.SavedLine(saved, d.lines, line); ok {
+		if l, ok := knowledge.SavedLines(saved, d.lines, first, last); ok {
 			return l, nil
 		}
 		return 0, &rpcError{Code: codeRequestFailed, Message: unsaved}
 	}
-	if line < 1 || line > len(saved) {
+	if first < 1 || last > len(saved) {
 		return 0, &rpcError{Code: codeInvalidParams, Message: "The line is outside the file."}
 	}
-	return line, nil
+	return first, nil
 }
 
 // background does work in the background, in one of slots, and answers

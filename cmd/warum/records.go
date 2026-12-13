@@ -276,6 +276,14 @@ func newRecord(ctx context.Context, path string, start, end int, expect []string
 	if err != nil {
 		return nil, "", usageError{err}
 	}
+	// A cancelled git command reads as a dirty file, and the file may have
+	// been saved while git ran: check both before anything is written.
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if now, ok := store.Lines(rel); !ok || !slices.Equal(now, lines) {
+		return nil, "", errFileChanged
+	}
 	r := confirmedRecord(anchor, reason, sources)
 	file, err := store.Save(r)
 	if err != nil {

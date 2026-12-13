@@ -128,7 +128,8 @@ The extension logs to **View → Output**, channel **warum**.
 | warum: open a file of the workspace and put the cursor on a line | The command was run without a file editor in front, or on an untitled buffer. Click into a saved file first.                          |
 | These lines have unsaved changes                                 | Save the file first: a reason is anchored to the saved lines.                                                                         |
 | The lines have no history yet                                    | There is no commit to quote yet. Type a reason, or commit the lines first.                                                            |
-| The file changed meanwhile                                       | The file changed on disk while the reason was recorded. Look at the lines again and record again.                                     |
+| The file changed meanwhile                                       | The file was edited while you typed the reason, or changed on disk while it was recorded. Select the lines again and record again.    |
+| the file changed since its story was told                        | The file was edited after the story appeared. Ask for the story again, or select the lines and record from the editor.                |
 | Already recording a reason                                       | Wait until the first one is saved.                                                                                                    |
 | A reason anchors at most 200 lines                               | Select fewer lines, or record the reason in an ADR and link to it.                                                                    |
 | This line has unsaved changes                                    | Save the file, or ask about a line you did not change.                                                                                |

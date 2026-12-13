@@ -26,7 +26,8 @@ not recorded.
   line of the range must be unchanged in the buffer and the lines must stay together in
   the saved file: a reason is anchored to code everyone will see once it is committed,
   not to an unsaved edit. If the file changes on disk before the record is written, it
-  is refused instead of anchored to lines nobody looked at.
+  is refused instead of anchored to lines nobody looked at; the file is read again
+  right before the record is written, and a cancelled request writes nothing.
 - The record is written to `.warum/` and nothing else: no commit, no staging. It joins
   the change like any other file, and goes through review with it.
 - The request runs in the background like a story, one at a time and cancellable. Once
@@ -36,7 +37,9 @@ not recorded.
   the context menu and the command palette. It asks for the reason in an input box;
   leaving it empty quotes the commit, Escape records nothing. A story offers the same
   for the line it is about, in a link at its top. The answer names the file written and
-  offers to open it.
+  offers to open it. The lines are numbered as the editor showed them, so if the file
+  is edited while the reason is typed, or since the story was told, nothing is recorded
+  and the person is asked to select the lines again.
 
 ## Consequences
 

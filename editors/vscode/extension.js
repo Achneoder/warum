@@ -10,8 +10,8 @@ const { LanguageClient } = require("vscode-languageclient/node");
 const STORY_SCHEME = "warum-story";
 
 let client;
-// story document URI → { text, source, line }: the story, and the file
-// URI and 0-based line it was asked for.
+// story document URI → { text, document, version, line }: the story, and
+// the file's document, its version and the 0-based line it was asked for.
 const stories = new Map();
 let asked = 0;
 
@@ -100,7 +100,8 @@ async function explainLine() {
   });
   stories.set(uri.toString(), {
     text: story.text,
-    source: client.code2ProtocolConverter.asUri(editor.document.uri),
+    document: editor.document,
+    version: editor.document.version,
     line,
   });
   const doc = await vscode.languages.setTextDocumentLanguage(
@@ -115,13 +116,20 @@ async function explainLine() {
 
 // recordLines records why the selected lines are there, in the person's
 // own words or, given none, quoting the commit that introduced them, as
-// `warum confirm` does. From a story's lens, at names the line the story
-// was asked for: { source: file URI, line: 0-based }.
+// `warum confirm` does. From a story's lens, at names the story; its line
+// is recorded only if the file is as it was when the story was told.
 async function recordLines(at) {
   let target;
-  if (at && typeof at.source === "string" && Number.isInteger(at.line)) {
-    const pos = { line: at.line, character: 0 };
-    target = { uri: at.source, range: { start: pos, end: pos } };
+  const story = at && typeof at.story === "string" && stories.get(at.story);
+  if (story) {
+    const pos = { line: story.line, character: 0 };
+    target = {
+      document: story.document,
+      version: story.version,
+      changed:
+        "the file changed since its story was told; ask for the story again.",
+      range: { start: pos, end: pos },
+    };
   } else {
     const editor = vscode.window.activeTextEditor;
     if (!editor || editor.document.uri.scheme !== "file") {
@@ -132,9 +140,9 @@ async function recordLines(at) {
     }
     const { start, end } = editor.selection;
     target = {
-      uri: client
-        ? client.code2ProtocolConverter.asUri(editor.document.uri)
-        : "",
+      document: editor.document,
+      version: editor.document.version,
+      changed: "the file changed meanwhile; select the lines again.",
       range: {
         start: { line: start.line, character: start.character },
         end: { line: end.line, character: end.character },
@@ -151,6 +159,12 @@ async function recordLines(at) {
     ignoreFocusOut: true,
   });
   if (reason === undefined) return; // Escape
+  // The lines are numbered as the editor showed them; an edit since, even
+  // while the box was open, would move another line under the numbers.
+  if (target.document.isClosed || target.document.version !== target.version) {
+    vscode.window.showWarningMessage(`warum: ${target.changed}`);
+    return;
+  }
 
   let recorded;
   try {
@@ -163,7 +177,13 @@ async function recordLines(at) {
       (_progress, token) =>
         client.sendRequest(
           "warum/record",
-          { textDocument: { uri: target.uri }, range: target.range, reason },
+          {
+            textDocument: {
+              uri: client.code2ProtocolConverter.asUri(target.document.uri),
+            },
+            range: target.range,
+            reason,
+          },
           token,
         ),
     );
@@ -193,7 +213,7 @@ function storyLenses(doc) {
     new vscode.CodeLens(new vscode.Range(0, 0, 0, 0), {
       title: "Record why this line is here…",
       command: "warum.recordLines",
-      arguments: [{ source: story.source, line: story.line }],
+      arguments: [{ story: doc.uri.toString() }],
     }),
   ];
 }

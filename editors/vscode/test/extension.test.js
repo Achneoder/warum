@@ -13,6 +13,7 @@ let capabilities;
 let editor;
 let input; // what the user types in the input box; undefined for Escape
 let choose; // the action the user picks in a message
+let whileTyping; // what happens while the input box is open
 
 const vscode = {
   window: {
@@ -25,6 +26,7 @@ const vscode = {
     },
     showInputBox: async (options) => {
       shown.push(`input: ${options.title}`);
+      if (whileTyping) whileTyping();
       return input;
     },
     showWarningMessage: (m) => shown.push(m),
@@ -99,7 +101,7 @@ const extension = require("../extension.js");
 
 function editorAt(path, line, scheme = "file", endLine = line, endChar = 0) {
   return {
-    document: { uri: { scheme, path } },
+    document: { uri: { scheme, path }, version: 1, isClosed: false },
     selection: {
       active: { line },
       start: { line, character: 0 },
@@ -118,6 +120,7 @@ beforeEach(async () => {
   editor = editorAt("/repo/src/tax.go", 11);
   input = "";
   choose = undefined;
+  whileTyping = undefined;
   await extension.activate({ subscriptions: [] });
 });
 
@@ -285,4 +288,32 @@ test("a context-menu call, which passes the file's URI, records the selection", 
   await extension.activate({ subscriptions: [] });
   await extension.recordLines({ scheme: "file", path: "/repo/src/tax.go" });
   assert.equal(requests[0].params.range.start.line, 11);
+});
+
+test("records nothing when the file was edited while the reason was typed", async () => {
+  capabilities = { experimental: { warumRecord: true } };
+  await extension.activate({ subscriptions: [] });
+  whileTyping = () => editor.document.version++;
+  await extension.recordLines();
+  assert.equal(requests.length, 0);
+  assert.match(shown[1], /changed meanwhile; select the lines again/);
+});
+
+test("a story's link records nothing once its file was edited or closed", async () => {
+  capabilities = { experimental: { warumStory: true, warumRecord: true } };
+  await extension.activate({ subscriptions: [] });
+  await extension.explainLine();
+  const [lens] = extension.storyLenses(opened[0].doc);
+  const source = editor.document;
+
+  source.version++;
+  await extension.recordLines(...lens.command.arguments);
+  source.version--;
+  source.isClosed = true;
+  await extension.recordLines(...lens.command.arguments);
+  assert.equal(requests.length, 1); // the story only
+  assert.equal(
+    shown.filter((m) => /ask for the story again/.test(m)).length,
+    2,
+  );
 });
