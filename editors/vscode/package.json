@@ -1,7 +1,7 @@
 {
   "name": "warum",
   "displayName": "warum",
-  "description": "Shows why code looks the way it does: the reasons recorded in the repository, on hover and next to the code, and a line's story on request.",
+  "description": "Shows why code looks the way it does: the reasons recorded in the repository, on hover and next to the code, a line's story on request, and records why lines are there.",
   "version": "0.3.0",
   "publisher": "achneoder",
   "license": "MIT",
@@ -43,6 +43,11 @@
         "command": "warum.explainLine",
         "title": "Why Is This Line Here?",
         "category": "warum"
+      },
+      {
+        "command": "warum.recordLines",
+        "title": "Record Why These Lines Are Here",
+        "category": "warum"
       }
     ],
     "menus": {
@@ -51,11 +56,20 @@
           "command": "warum.explainLine",
           "when": "resourceScheme == file",
           "group": "warum@1"
+        },
+        {
+          "command": "warum.recordLines",
+          "when": "resourceScheme == file",
+          "group": "warum@2"
         }
       ],
       "commandPalette": [
         {
           "command": "warum.explainLine",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "warum.recordLines",
           "when": "editorIsOpen && resourceScheme == file"
         }
       ]

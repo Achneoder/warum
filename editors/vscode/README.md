@@ -11,6 +11,9 @@ Shows why code looks the way it does, without leaving the editor:
   Line Here?**: the commit that gave the line its meaning, its pull request, the review
   discussion about it, linked issues and tickets. This works in every repository, also
   one without a single recorded reason.
+- **Recording reasons.** Select lines and choose **warum: Record Why These Lines Are
+  Here**, or use the link at the top of a story: your words, or the quoted commit, are
+  saved in `.warum/` for everyone who reads the code after you.
 
 The extension is a thin client: it starts `warum lsp` and shows what that language server
 answers. It is not published to a marketplace; it ships as a `.vsix` file with each
@@ -80,6 +83,22 @@ Good to know:
 - At most two stories are told at a time, each for at most a minute.
 - Hovers and warnings keep working while a story is told.
 
+### Recording why lines are there
+
+Select the lines, then right-click and choose **warum: Record Why These Lines Are Here**,
+or run it from the Command Palette. A story offers the same for its line, with the link
+**Record why this line is here…** at its top. Type the reason in the box that appears:
+
+- **Your own words** are saved as the reason, with the commits that introduced the
+  lines as sources.
+- **Nothing** quotes the message of the commit that introduced the lines, as
+  `warum confirm` does. Lines without history yet, such as a new file, need your words.
+- **Escape** records nothing.
+
+The record is written to `.warum/` and its hint appears on the lines at once. Choose
+**Open** to read or edit it. It is not committed for you: commit it with the change, so
+that everyone sees it and it is reviewed like code.
+
 ## Code host access
 
 The story uses the same access as the command line: on GitHub `GH_TOKEN`, `GITHUB_TOKEN`
@@ -105,8 +124,13 @@ The extension logs to **View → Output**, channel **warum**.
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | warum: could not start "warum lsp"                               | `warum` is not on the `PATH` VS Code sees. Set `warum.path` to its full path, then run **Developer: Reload Window**.                  |
 | warum is not running                                             | The server did not start or stopped. See the output channel, fix the cause, then reload the window.                                   |
-| This version of warum cannot tell a line's story in the editor   | `warum` is older than the extension. Install the `warum` of the same release.                                                         |
+| This version of warum cannot …                                   | `warum` is older than the extension. Install the `warum` of the same release.                                                         |
 | warum: open a file of the workspace and put the cursor on a line | The command was run without a file editor in front, or on an untitled buffer. Click into a saved file first.                          |
+| These lines have unsaved changes                                 | Save the file first: a reason is anchored to the saved lines.                                                                         |
+| The lines have no history yet                                    | There is no commit to quote yet. Type a reason, or commit the lines first.                                                            |
+| The file changed meanwhile                                       | The file changed on disk while the reason was recorded. Look at the lines again and record again.                                     |
+| Already recording a reason                                       | Wait until the first one is saved.                                                                                                    |
+| A reason anchors at most 200 lines                               | Select fewer lines, or record the reason in an ADR and link to it.                                                                    |
 | This line has unsaved changes                                    | Save the file, or ask about a line you did not change.                                                                                |
 | This file is too large for the editor                            | The open buffer is larger than 8 MiB. Run `warum <path>:<line>` in a terminal.                                                        |
 | Already telling 2 stories                                        | Two stories are still being told. Wait for one, or cancel it from its progress note.                                                  |
@@ -128,6 +152,7 @@ code --install-extension warum-*.vsix
 
 `npm test` runs the extension against stand-ins for the VS Code API. All logic lives in
 the language server, in Go; see
-[ADR 0011](https://github.com/Achneoder/warum/blob/main/docs/adr/0011-show-reasons-in-the-editor-over-lsp.md)
+[ADR 0011](https://github.com/Achneoder/warum/blob/main/docs/adr/0011-show-reasons-in-the-editor-over-lsp.md),
+[ADR 0020](https://github.com/Achneoder/warum/blob/main/docs/adr/0020-ask-for-a-line-s-story-in-the-editor.md)
 and
-[ADR 0020](https://github.com/Achneoder/warum/blob/main/docs/adr/0020-ask-for-a-line-s-story-in-the-editor.md).
+[ADR 0021](https://github.com/Achneoder/warum/blob/main/docs/adr/0021-record-a-reason-from-the-editor.md).

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,6 +56,22 @@ func runAdd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return record(ctx, positional[0], text, sources, stdout, stderr)
 }
 
+// usageError is an error in what the user asked for (exit code 2), as
+// opposed to one in what was found (exit code 1).
+type usageError struct{ error }
+
+func exitCode(err error) int {
+	var u usageError
+	if errors.As(err, &u) {
+		return 2
+	}
+	return 1
+}
+
+// errNoHistory is returned by confirmation for lines the history says
+// nothing about yet.
+var errNoHistory = errors.New("the lines have no history yet; commit them first, or use 'warum add'")
+
 func runConfirm(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("warum confirm", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -79,40 +96,59 @@ func runConfirm(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		printErr(stderr, "warum confirm:", err)
 		return 2
 	}
-	line, others, err := originLine(ctx, path, start, end)
-	if err != nil {
-		printErr(stderr, "warum confirm:", err)
-		return 1
-	}
-	st, sess, err := explain(ctx, path, line, options{offline: *offline, maxDepth: trace.DefaultMaxDepth})
-	if err != nil {
-		printErr(stderr, "warum confirm:", err)
-		return 1
-	}
-	if st.Origin == nil {
-		_, _ = fmt.Fprintln(stderr, "warum confirm: the lines have no history yet; commit them first, or use 'warum add'")
-		return 1
-	}
-	if start != end {
-		_, _ = fmt.Fprintf(stderr, "Quoting the oldest origin among the lines, from line %d.\n", line)
-	}
 	text, err := readReason(*reason, stdinReader)
 	if err != nil {
 		printErr(stderr, "warum confirm:", err)
 		return 2
 	}
+	text, sources, notes, err := confirmation(ctx, path, start, end, text, *offline)
+	for _, n := range notes {
+		_, _ = fmt.Fprintln(stderr, n)
+	}
+	if err != nil {
+		printErr(stderr, "warum confirm:", err)
+		return exitCode(err)
+	}
+	return record(ctx, positional[0], text, sources, stdout, stderr)
+}
+
+// confirmation works out what confirm records for lines start..end of
+// path: the reason given, or else the origin commit's message quoted, and
+// the sources the history names. notes say what a person should know.
+func confirmation(ctx context.Context, path string, start, end int, reason string, offline bool) (text string, sources, notes []string, err error) {
+	g, rel, err := locate(ctx, path)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if !g.InHead(ctx, rel) {
+		return "", nil, nil, errNoHistory
+	}
+	line, others, err := originLine(ctx, path, start, end)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	st, sess, err := explain(ctx, path, line, options{offline: offline, maxDepth: trace.DefaultMaxDepth})
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if st.Origin == nil {
+		return "", nil, nil, errNoHistory
+	}
+	if start != end {
+		notes = append(notes, fmt.Sprintf("Quoting the oldest origin among the lines, from line %d.", line))
+	}
+	text = reason
 	if strings.TrimSpace(text) == "" {
 		if st.Incomplete {
-			_, _ = fmt.Fprintln(stderr, "warum confirm: the history ends before the line's origin (shallow clone or too many cosmetic commits), so the quoted commit may be the wrong one; fetch more history, or give the reason with -m")
-			return 1
+			return "", nil, notes, errors.New("the history ends before the line's origin (shallow clone or too many cosmetic commits), so the quoted commit may be the wrong one; fetch more history, or give the reason with -m")
 		}
 		text = quoteCommit(st)
 	}
-	sources := sourcesOf(st, sess)
+	sources = sourcesOf(st, sess)
 	for _, sha := range others {
 		sources = append(sources, commitSource(sess, sha))
 	}
-	return record(ctx, positional[0], text, sources, stdout, stderr)
+	return text, sources, notes, nil
 }
 
 // originLine picks the line of start..end whose origin is oldest: in a
@@ -139,7 +175,7 @@ func originLine(ctx context.Context, path string, start, end int) (int, []string
 	}
 	for i, b := range blamed {
 		if b.Uncommitted() {
-			return 0, nil, fmt.Errorf("line %d has uncommitted changes; commit them first, or use 'warum add'", start+i)
+			return 0, nil, fmt.Errorf("line %d has uncommitted changes; commit them first, or use 'warum add': %w", start+i, errNoHistory)
 		}
 	}
 	type found struct {
@@ -175,30 +211,36 @@ func originLine(ctx context.Context, path string, start, end int) (int, []string
 	return origins[0].line, others, nil
 }
 
-// record anchors a new record to target and saves it.
+// record anchors a new record to target, saves it and shows it.
 func record(ctx context.Context, target, reason string, sources []string, stdout, stderr io.Writer) int {
 	path, start, end, err := parseRange(target)
 	if err != nil {
 		printErr(stderr, "warum:", err)
 		return 2
 	}
-	g, rel, err := locate(ctx, path)
+	r, file, err := newRecord(ctx, path, start, end, nil, reason, sources)
 	if err != nil {
 		printErr(stderr, "warum:", err)
-		return 1
+		return exitCode(err)
 	}
-	store := &knowledge.Store{Root: g.Root, Git: g}
-	anchor, err := newAnchor(ctx, store, rel, start, end)
-	if err != nil {
-		printErr(stderr, "warum:", err)
-		return 2
-	}
-	return saveRecord(store, anchor, reason, sources, stdout, stderr)
+	showRecord(stdout, r, file)
+	return 0
 }
 
 // saveRecord saves a confirmed record of an anchor in store and shows it.
 func saveRecord(store *knowledge.Store, anchor knowledge.Anchor, reason string, sources []string, stdout, stderr io.Writer) int {
-	r := &knowledge.Record{
+	r := confirmedRecord(anchor, reason, sources)
+	file, err := store.Save(r)
+	if err != nil {
+		printErr(stderr, "warum:", err)
+		return 1
+	}
+	showRecord(stdout, r, file)
+	return 0
+}
+
+func confirmedRecord(anchor knowledge.Anchor, reason string, sources []string) *knowledge.Record {
+	return &knowledge.Record{
 		ID:        knowledge.NewID(),
 		Status:    knowledge.StatusConfirmed,
 		Confirmed: time.Now().UTC(),
@@ -206,16 +248,45 @@ func saveRecord(store *knowledge.Store, anchor knowledge.Anchor, reason string, 
 		Sources:   sources,
 		Body:      reason,
 	}
+}
+
+func showRecord(w io.Writer, r *knowledge.Record, file string) {
+	_, _ = fmt.Fprintln(w, render.Sanitize(fmt.Sprintf("Recorded %s for %s:%s. Commit it so everyone sees it.", file, r.Anchors[0].Path, lineSpan(r.Anchors[0].Start, r.Anchors[0].End))))
+	_, _ = fmt.Fprintln(w)
+	_, _ = fmt.Fprint(w, render.SanitizeText(string(knowledge.Format(r))))
+}
+
+// newRecord anchors a confirmed record to lines start..end of path and
+// saves it. If expect is set, the file must still have those lines, as the
+// person saw them when they asked; otherwise nothing is saved.
+func newRecord(ctx context.Context, path string, start, end int, expect []string, reason string, sources []string) (*knowledge.Record, string, error) {
+	g, rel, err := locate(ctx, path)
+	if err != nil {
+		return nil, "", err
+	}
+	store := &knowledge.Store{Root: g.Root, Git: g}
+	lines, ok := store.Lines(rel)
+	if !ok {
+		return nil, "", usageError{unreadable(rel)}
+	}
+	if expect != nil && !slices.Equal(lines, expect) {
+		return nil, "", errFileChanged
+	}
+	anchor, err := anchorFrom(ctx, store, rel, lines, start, end)
+	if err != nil {
+		return nil, "", usageError{err}
+	}
+	r := confirmedRecord(anchor, reason, sources)
 	file, err := store.Save(r)
 	if err != nil {
-		printErr(stderr, "warum:", err)
-		return 1
+		return nil, "", err
 	}
-	_, _ = fmt.Fprintln(stdout, render.Sanitize(fmt.Sprintf("Recorded %s for %s:%s. Commit it so everyone sees it.", file, anchor.Path, lineSpan(anchor.Start, anchor.End))))
-	_, _ = fmt.Fprintln(stdout)
-	_, _ = fmt.Fprint(stdout, render.SanitizeText(string(knowledge.Format(r))))
-	return 0
+	return r, file, nil
 }
+
+// errFileChanged is returned when a file changed between asking for a
+// record and making it.
+var errFileChanged = errors.New("the file changed meanwhile; look at the lines again and ask again")
 
 func runList(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("warum list", flag.ContinueOnError)

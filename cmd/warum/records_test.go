@@ -96,6 +96,18 @@ func TestConfirmRefusesUncommittedLines(t *testing.T) {
 	}
 }
 
+func TestConfirmSaysAFileOutsideTheLastCommitHasNoHistory(t *testing.T) {
+	r := billingRepo(t)
+	r.Write("fresh.ts", "export const x = 1;")
+	if _, errOut, code := runCmd(t, "confirm", "--offline", "fresh.ts:1"); code != 1 || !strings.Contains(errOut, "no history") {
+		t.Errorf("untracked: exit %d: %s", code, errOut)
+	}
+	r.Git("add", "fresh.ts")
+	if _, errOut, code := runCmd(t, "confirm", "--offline", "fresh.ts:1"); code != 1 || !strings.Contains(errOut, "no history") {
+		t.Errorf("staged: exit %d: %s", code, errOut)
+	}
+}
+
 func TestListShowsRecordsAndTheirState(t *testing.T) {
 	r := billingRepo(t)
 	if _, errOut, code := runCmd(t, "add", "src/billing.ts:2", "-m", "Reason A"); code != 0 {

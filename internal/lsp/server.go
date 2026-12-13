@@ -41,13 +41,24 @@ type Server struct {
 	// and resolving them.
 	afterLoad func()
 
-	// Stories are told in the background, so that hovers and diagnostics
-	// are not held up by the code host.
+	// Record keeps a reason for lines start..end (1-based) of the file at
+	// path, relative to the repository at root: reason, or if it is empty
+	// what the history says. lines are the file as the person saw it; if
+	// it has changed since, nothing is recorded. Without it the server
+	// does not answer warum/record.
+	Record func(ctx context.Context, root, path string, start, end int, lines []string, reason string) (Recorded, error)
+
+	// Stories and records are made in the background, so that hovers and
+	// diagnostics are not held up by the code host.
 	stories     sync.WaitGroup
 	storyCtx    context.Context
 	stopStories context.CancelFunc
 	storySlots  chan struct{}
+	recordSlots chan struct{}
 	storyCancel map[string]context.CancelFunc // by request id, under mu
+	// after takes work done in the background back to the loop that
+	// handles messages, which owns the documents and repositories.
+	after chan func()
 }
 
 // ErrExitWithoutShutdown is returned when the client ends the session
@@ -88,6 +99,8 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	storyCtx, stopStories := context.WithCancel(ctx)
 	s.storyCtx, s.stopStories = storyCtx, stopStories
 	s.storySlots = make(chan struct{}, maxStories)
+	s.recordSlots = make(chan struct{}, maxRecords)
+	s.after = make(chan func(), maxStories+maxRecords)
 	s.storyCancel = map[string]context.CancelFunc{}
 	defer func() {
 		// No story answers after Serve returns: out may be closed by then.
@@ -117,6 +130,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err() // the reader may stay blocked on in; the process is ending
+		case f := <-s.after:
+			f()
+			continue
 		case b, ok := <-bodies:
 			if !ok {
 				select {
@@ -225,6 +241,21 @@ func (s *Server) handle(ctx context.Context, msg message) {
 		if rerr = s.story(msg.ID, p); rerr == nil {
 			return // answered when the story is told
 		}
+	case "warum/record":
+		if s.Record == nil || !isRequest {
+			if isRequest {
+				rerr = &rpcError{Code: codeMethodNotFound, Message: "method not found"}
+			}
+			break
+		}
+		var p recordParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			rerr = invalidParams(err)
+			break
+		}
+		if rerr = s.record(msg.ID, p); rerr == nil {
+			return // answered when the reason is recorded
+		}
 	case "$/cancelRequest":
 		var p struct {
 			ID json.RawMessage `json:"id"`
@@ -331,7 +362,7 @@ func (s *Server) initialize(ctx context.Context, p initializeParams) any {
 				"save":      map[string]any{"includeText": false},
 			},
 			"hoverProvider": true,
-			"experimental":  map[string]any{"warumStory": s.Story != nil},
+			"experimental":  map[string]any{"warumStory": s.Story != nil, "warumRecord": s.Record != nil},
 		},
 		"serverInfo": map[string]any{"name": s.Name, "version": s.Version},
 	}
