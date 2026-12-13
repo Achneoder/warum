@@ -64,7 +64,7 @@ func (s *Server) story(id json.RawMessage, p hoverParams) *rpcError {
 		return &rpcError{Code: codeRequestFailed, Message: fmt.Sprintf("Already telling %d stories; ask again when one is done.", maxStories)}
 	}
 	ctx, cancel := context.WithTimeout(s.storyCtx, storyTimeout)
-	key := string(id)
+	key := idKey(id)
 	s.mu.Lock()
 	s.storyCancel[key] = cancel
 	s.mu.Unlock()
@@ -105,7 +105,7 @@ func (s *Server) story(id json.RawMessage, p hoverParams) *rpcError {
 // still being told.
 func (s *Server) cancelStory(id json.RawMessage) {
 	s.mu.Lock()
-	cancel := s.storyCancel[string(id)]
+	cancel := s.storyCancel[idKey(id)]
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -116,4 +116,18 @@ func (s *Server) cancelStory(id json.RawMessage) {
 func sameLines(store *knowledge.Store, path string, lines []string) bool {
 	now, ok := store.Lines(path)
 	return ok && slices.Equal(now, lines)
+}
+
+// idKey makes a request id comparable however the client spelled it: with
+// or without spaces, escapes or a fraction of zero.
+func idKey(id json.RawMessage) string {
+	var v any
+	if json.Unmarshal(id, &v) != nil {
+		return string(id)
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return string(id)
+	}
+	return string(b)
 }

@@ -353,3 +353,34 @@ func TestAFileWarumCannotReadIsNotCalledUnsaved(t *testing.T) {
 		t.Errorf("story of a symbolic link: %+v, want a refusal that names the reason", r)
 	}
 }
+
+func TestACancelFindsItsRequestHoweverTheIDIsSpelled(t *testing.T) {
+	b := newBilling(t, "Rounded per line item.")
+	tl := &teller{wait: make(chan struct{}), started: make(chan struct{}, 1)}
+	c := start(t, &Server{Story: tl.story})
+	c.initialize(b.repo.Dir)
+
+	params, err := json.Marshal(storyParams(b.uri, 4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":"st\u006fry-1","method":"warum/story","params":` + string(params) + `}`,
+		`{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id": "\u0073tory-1" }}`,
+	} {
+		if err := writeMessage(c.in, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(body, "warum/story") {
+			tl.waitStarted(t)
+		}
+	}
+	select {
+	case body := <-c.out:
+		if !strings.Contains(string(body), `"code":-32800`) {
+			t.Errorf("answer: %s, want the cancelled error", body)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the cancel did not reach the story")
+	}
+}
