@@ -287,3 +287,24 @@ func TestSavedLineFindsTheBufferLineInTheSavedFile(t *testing.T) {
 		t.Errorf("unchanged buffer: SavedLine(3) = %d, %v; want 3, true", got, ok)
 	}
 }
+
+func TestSavedLinesNeedsEveryLineUnchangedAndTogether(t *testing.T) {
+	saved := []string{"a", "b", "c", "d", "e"}
+	edited := []string{"new", "a", "b", "d", "e"} // "c" deleted, a line added above
+	for _, tc := range []struct {
+		first, last, want int
+		ok                bool
+	}{
+		{2, 3, 1, true},  // a b
+		{4, 5, 4, true},  // d e
+		{3, 4, 0, false}, // b d: apart in the saved file
+		{1, 2, 0, false}, // starts on the added line
+		{2, 6, 0, false}, // past the end
+		{3, 2, 0, false}, // backwards
+	} {
+		got, ok := SavedLines(saved, edited, tc.first, tc.last)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("SavedLines(%d, %d) = %d, %v; want %d, %v", tc.first, tc.last, got, ok, tc.want, tc.ok)
+		}
+	}
+}

@@ -33,35 +33,87 @@ type storyResult struct {
 // yet. It returns an error, and answers nothing, if the story cannot be
 // started.
 func (s *Server) story(id json.RawMessage, p hoverParams) *rpcError {
-	d := s.docs[p.TextDocument.URI]
-	open := d != nil
+	d, saved, open, rerr := s.target(p.TextDocument.URI)
+	if rerr != nil {
+		return rerr
+	}
+	line, rerr := savedLine(d, saved, open, p.Position.Line+1,
+		"This line has unsaved changes, so it has no history yet. Save the file, or ask about a line you did not change.")
+	if rerr != nil {
+		return rerr
+	}
+	root, path, store := d.repo.git.Root, d.path, d.repo.store
+	return s.background(id, s.storySlots,
+		fmt.Sprintf("Already telling %d stories; ask again when one is done.", maxStories),
+		"Telling the story took too long; try again, or run warum in a terminal.",
+		func(ctx context.Context) (any, *rpcError, func()) {
+			text, err := s.Story(ctx, root, path, line)
+			switch {
+			case err != nil:
+				return nil, &rpcError{Code: codeRequestFailed, Message: render.Sanitize(err.Error())}, nil
+			case !sameLines(store, path, saved):
+				// Saved meanwhile: the story may be of another line now.
+				return nil, &rpcError{Code: codeContentModified, Message: "The file was saved while its story was told; ask again."}, nil
+			}
+			return storyResult{Path: path, Line: line, Text: text}, nil, nil
+		})
+}
+
+// target finds the document uri names in the workspace's repositories, and
+// the lines of its saved file. open reports whether the editor has it open.
+func (s *Server) target(uri string) (d *document, saved []string, open bool, rerr *rpcError) {
+	d = s.docs[uri]
+	open = d != nil
 	if !open {
-		d = s.document(p.TextDocument.URI)
+		d = s.document(uri)
 	}
 	if d == nil {
-		return &rpcError{Code: codeRequestFailed, Message: "This file is not in a git repository of the workspace."}
+		return nil, nil, false, &rpcError{Code: codeRequestFailed, Message: "This file is not in a git repository of the workspace."}
 	}
 	saved, ok := d.repo.store.Lines(d.path)
 	if !ok {
-		return &rpcError{Code: codeRequestFailed, Message: "warum cannot read this file: it is a symbolic link, larger than 8 MiB, or not readable."}
+		return nil, nil, false, &rpcError{Code: codeRequestFailed, Message: "warum cannot read this file: it is a symbolic link, larger than 8 MiB, or not readable."}
 	}
-	line := p.Position.Line + 1
-	switch {
-	case open && d.tooLarge:
-		return &rpcError{Code: codeRequestFailed, Message: "This file is too large for the editor; run warum in a terminal."}
-	case open:
-		// An open buffer is what the user sees, even when it is empty.
-		if line, ok = knowledge.SavedLine(saved, d.lines, line); !ok {
-			return &rpcError{Code: codeRequestFailed, Message: "This line has unsaved changes, so it has no history yet. Save the file, or ask about a line you did not change."}
-		}
-	case line < 1 || line > len(saved):
-		return &rpcError{Code: codeInvalidParams, Message: "The line is outside the file."}
+	if open && d.tooLarge {
+		return nil, nil, false, &rpcError{Code: codeRequestFailed, Message: "This file is too large for the editor; run warum in a terminal."}
 	}
+	return d, saved, open, nil
+}
 
+// savedLine finds line (1-based) of what the editor shows in the saved
+// file. An open buffer is what the user sees, even when it is empty; a line
+// the buffer added or edited is refused with unsaved.
+func savedLine(d *document, saved []string, open bool, line int, unsaved string) (int, *rpcError) {
+	return savedLines(d, saved, open, line, line, unsaved)
+}
+
+// savedLines is savedLine for the lines first..last, which must stay
+// together in the saved file.
+func savedLines(d *document, saved []string, open bool, first, last int, unsaved string) (int, *rpcError) {
+	if open {
+		if l, ok := knowledge.SavedLines(saved, d.lines, first, last); ok {
+			return l, nil
+		}
+		return 0, &rpcError{Code: codeRequestFailed, Message: unsaved}
+	}
+	if first < 1 || last > len(saved) {
+		return 0, &rpcError{Code: codeInvalidParams, Message: "The line is outside the file."}
+	}
+	return first, nil
+}
+
+// background does work in the background, in one of slots, and answers
+// request id with its result. Work that changed what the server shows
+// returns a follow-up, which runs on the loop that handles messages before
+// the answer is sent. background returns an error, and answers nothing, if
+// no slot is free.
+func (s *Server) background(id json.RawMessage, slots chan struct{}, busy, tooLong string,
+	work func(ctx context.Context) (any, *rpcError, func()),
+) *rpcError {
 	select {
-	case s.storySlots <- struct{}{}:
+	case slots <- struct{}{}:
 	default:
-		return &rpcError{Code: codeRequestFailed, Message: fmt.Sprintf("Already telling %d stories; ask again when one is done.", maxStories)}
+		return &rpcError{Code: codeRequestFailed, Message: busy}
 	}
 	ctx, cancel := context.WithTimeout(s.storyCtx, storyTimeout)
 	key := idKey(id)
@@ -69,25 +121,15 @@ func (s *Server) story(id json.RawMessage, p hoverParams) *rpcError {
 	s.storyCancel[key] = cancel
 	s.mu.Unlock()
 
-	root, path, store := d.repo.git.Root, d.path, d.repo.store
 	s.stories.Add(1)
 	go func() {
 		defer s.stories.Done()
-		text, err := s.Story(ctx, root, path, line)
-		var res any
-		var rerr *rpcError
+		res, rerr, followUp := work(ctx)
 		switch {
-		case ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled):
-			rerr = &rpcError{Code: codeCancelled, Message: "cancelled"}
-		case ctx.Err() != nil:
-			rerr = &rpcError{Code: codeRequestFailed, Message: "Telling the story took too long; try again, or run warum in a terminal."}
-		case err != nil:
-			rerr = &rpcError{Code: codeRequestFailed, Message: render.Sanitize(err.Error())}
-		case !sameLines(store, path, saved):
-			// Saved meanwhile: the story may be of another line now.
-			rerr = &rpcError{Code: codeContentModified, Message: "The file was saved while its story was told; ask again."}
-		default:
-			res = storyResult{Path: path, Line: line, Text: text}
+		case ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) && followUp == nil:
+			res, rerr = nil, &rpcError{Code: codeCancelled, Message: "cancelled"}
+		case ctx.Err() != nil && followUp == nil:
+			res, rerr = nil, &rpcError{Code: codeRequestFailed, Message: tooLong}
 		}
 		// Free the slot and the request id before answering: the client may
 		// ask again as soon as it has the answer.
@@ -95,8 +137,16 @@ func (s *Server) story(id json.RawMessage, p hoverParams) *rpcError {
 		delete(s.storyCancel, key)
 		s.mu.Unlock()
 		cancel()
-		<-s.storySlots
-		s.reply(id, res, rerr)
+		<-slots
+		if followUp == nil {
+			s.reply(id, res, rerr)
+			return
+		}
+		select {
+		case s.after <- func() { followUp(); s.reply(id, res, rerr) }:
+		case <-s.storyCtx.Done():
+			s.reply(id, res, rerr) // shutting down: no one looks any more
+		}
 	}()
 	return nil
 }

@@ -85,14 +85,33 @@ func Became(before, after []string, loc Location) (Location, bool) {
 // is not in the saved file as it is: added or edited by the unsaved
 // changes, or beyond the end.
 func SavedLine(saved, edited []string, line int) (int, bool) {
-	if line < 1 || line > len(edited) {
+	return SavedLines(saved, edited, line, line)
+}
+
+// SavedLines is SavedLine for the lines first..last of the edited version,
+// with one diff: it returns the saved line of first, and ok only if every
+// line is in the saved file as it is and they stay together there.
+func SavedLines(saved, edited []string, first, last int) (int, bool) {
+	if first < 1 || last < first || last > len(edited) {
 		return 0, false
 	}
 	hunks := diffLines(edited, saved)
-	for _, h := range hunks {
-		if h.OldLines > 0 && line >= h.OldStart && line < h.OldStart+h.OldLines {
+	start := 0
+	for line := first; line <= last; line++ {
+		for _, h := range hunks {
+			if h.OldLines > 0 && line >= h.OldStart && line < h.OldStart+h.OldLines {
+				return 0, false
+			}
+		}
+		got, ok := mapLine(hunks, line)
+		switch {
+		case !ok:
+			return 0, false
+		case line == first:
+			start = got
+		case got != start+line-first:
 			return 0, false
 		}
 	}
-	return mapLine(hunks, line)
+	return start, true
 }

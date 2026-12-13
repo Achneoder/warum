@@ -22,3 +22,4 @@
 | [0018](0018-release-binaries-with-provenance.md)            | Release binaries with provenance                             | accepted |
 | [0019](0019-link-tracker-items-by-pattern.md)               | Link tracker items by pattern                                | accepted |
 | [0020](0020-ask-for-a-line-s-story-in-the-editor.md)        | Ask for a line's story in the editor                         | accepted |
+| [0021](0021-record-a-reason-from-the-editor.md)             | Record a reason from the editor                              | accepted |

@@ -244,14 +244,17 @@ the recorded reason when you hover over anchored code, mark that code with a hin
 warn as soon as an unsaved edit changes or removes it, with what to do about it. Lines
 without a recorded reason stay quiet. On request, the server also tells the story of the
 line under the cursor, as `warum <path>:<line>` does, without leaving the editor
-([ADR 0020](docs/adr/0020-ask-for-a-line-s-story-in-the-editor.md)).
+([ADR 0020](docs/adr/0020-ask-for-a-line-s-story-in-the-editor.md)), and records why
+selected lines are there, as `warum confirm` does
+([ADR 0021](docs/adr/0021-record-a-reason-from-the-editor.md)).
 
 **VS Code:** install `warum-<version>.vsix` from the
 [release](https://github.com/Achneoder/warum/releases/latest) with
 `code --install-extension warum-0.3.0.vsix`, or build it from
 [`editors/vscode`](editors/vscode). It starts `warum lsp` and does not run in untrusted
 workspaces. Right-click a line and choose **warum: Why Is This Line Here?** to see its
-story beside the code.
+story beside the code. To keep a reason, select the lines and choose **warum: Record Why
+These Lines Are Here**, or use the link at the top of a story.
 
 **Neovim** (0.11 or later), in your configuration:
 
@@ -284,7 +287,9 @@ args = ["lsp"]
 
 Other editors with a generic LSP client need the same command, `warum lsp`, for all
 file types. To show a line's story, send the request `warum/story` with the parameters
-of a hover (`textDocument`, `position`); the answer is `{ "path", "line", "text" }`.
+of a hover (`textDocument`, `position`); the answer is `{ "path", "line", "text" }`. To
+record a reason, send `warum/record` with `textDocument`, `range` and `reason` (empty to
+quote the commit); the answer is `{ "id", "file", "uri", "notes" }`.
 
 ### With AI agents
 

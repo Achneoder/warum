@@ -96,6 +96,13 @@ func (g *Git) Head(ctx context.Context) string {
 	return strings.TrimSpace(string(out))
 }
 
+// InHead reports whether the checked-out commit has a file at path, so
+// that the file has a history to blame.
+func (g *Git) InHead(ctx context.Context, path string) bool {
+	_, err := g.run(ctx, "cat-file", "-e", "HEAD:"+path)
+	return err == nil
+}
+
 // IsCleanTracked reports whether path is tracked and has no uncommitted
 // changes, staged or not.
 func (g *Git) IsCleanTracked(ctx context.Context, path string) bool {
