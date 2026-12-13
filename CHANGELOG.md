@@ -28,6 +28,11 @@ the JSON output may still change in minor versions; such changes are listed here
   history of the committed lines as sources and a note naming the others. Quoting such a
   range is still refused.
 
+### Fixed
+
+- Everything after `--` is taken as a path or target, also when there are several
+  (`warum harvest --scan -- -a.go -b.go`); before, only the first was.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

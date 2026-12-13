@@ -49,6 +49,30 @@ func TestFlagsMayFollowTheTarget(t *testing.T) {
 	}
 }
 
+func TestEverythingAfterTheFlagTerminatorIsPositional(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		pos, m string
+		asJSON bool
+	}{
+		{[]string{"--", "-a.go", "-b.go"}, "-a.go -b.go", "", false},
+		{[]string{"x", "--json", "--", "--json", "-m"}, "x --json -m", "", true},
+		{[]string{"--json", "--", "-a.go"}, "-a.go", "", true},
+		// "--" as the value of a flag ends nothing.
+		{[]string{"-m", "--", "x", "--json"}, "x", "--", true},
+		{[]string{"-m=--", "--", "-x"}, "-x", "--", false},
+		{[]string{"-m", "m", "--", "-x", "--json"}, "-x --json", "m", false},
+	} {
+		fs := flag.NewFlagSet("t", flag.ContinueOnError)
+		asJSON := fs.Bool("json", false, "")
+		m := fs.String("m", "", "")
+		pos, err := parseInterspersed(fs, tc.args)
+		if err != nil || strings.Join(pos, " ") != tc.pos || *m != tc.m || *asJSON != tc.asJSON {
+			t.Errorf("%q: pos = %q, m = %q, json = %v, err = %v", tc.args, pos, *m, *asJSON, err)
+		}
+	}
+}
+
 func TestLocateRejectsPathsOutsideTheRepository(t *testing.T) {
 	r := gittest.New(t)
 	r.Write("inside.txt", "x")

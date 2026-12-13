@@ -227,3 +227,15 @@ func TestScanCountsAPullRequestTheCodeHostDoesNotKnowAsAnAnswer(t *testing.T) {
 		t.Errorf("exit %d:\n%s\n%s", code, out, errOut)
 	}
 }
+
+func TestScanTakesSeveralDashedPathsAfterTheFlagTerminator(t *testing.T) {
+	r, host := mergedRepo(t)
+	r.Write("-a.md", "a")
+	r.Commit("docs: dashed a (#801)")
+	r.Write("-b.md", "b")
+	r.Commit("docs: dashed b (#802)")
+	host.others[801], host.others[802] = "A", "B"
+	if _, errOut, code := runCmd(t, "harvest", "--scan", "--", "-a.md", "-b.md"); code != 0 || !slices.Equal(host.asked, []int{802, 801}) {
+		t.Errorf("exit %d, asked %v: %s", code, host.asked, errOut)
+	}
+}
