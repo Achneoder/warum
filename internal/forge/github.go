@@ -339,6 +339,58 @@ func isHex(s string) bool {
 	return true
 }
 
+var _ CommitReader = (*GitHub)(nil)
+
+// PullRequestCommits implements CommitReader.
+func (c *GitHub) PullRequestCommits(ctx context.Context, number int) ([]PullCommit, error) {
+	var out []PullCommit
+	for page := 1; page <= MaxPullCommits/perPage+1 && len(out) < MaxPullCommits; page++ {
+		var raw []struct {
+			SHA    string `json:"sha"`
+			Commit struct {
+				Message string `json:"message"`
+			} `json:"commit"`
+		}
+		path := c.repoPath(fmt.Sprintf("/pulls/%d/commits?per_page=%d&page=%d", number, perPage, page))
+		if err := c.getJSON(ctx, path, ttlContent, false, &raw); err != nil {
+			return nil, err
+		}
+		for _, r := range raw {
+			// Only full commit names are passed on.
+			if history.IsSHA(r.SHA) && len(out) < MaxPullCommits {
+				out = append(out, PullCommit{SHA: r.SHA, Message: r.Commit.Message})
+			}
+		}
+		if len(raw) < perPage {
+			break
+		}
+	}
+	return out, nil
+}
+
+// CommitFiles implements CommitReader. A commit does not change, so the
+// answer is kept long. GitHub lists at most 300 files of a commit.
+func (c *GitHub) CommitFiles(ctx context.Context, sha string) ([]ChangedFile, error) {
+	if !history.IsSHA(sha) {
+		return nil, fmt.Errorf("invalid commit %q", sha)
+	}
+	var raw struct {
+		Files []struct {
+			Filename         string `json:"filename"`
+			PreviousFilename string `json:"previous_filename"`
+			Patch            string `json:"patch"`
+		} `json:"files"`
+	}
+	if err := c.getJSON(ctx, c.repoPath("/commits/"+sha), ttlPullsFound, false, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]ChangedFile, 0, len(raw.Files))
+	for _, f := range raw.Files {
+		out = append(out, ChangedFile{Path: f.Filename, PreviousPath: f.PreviousFilename, Patch: f.Patch})
+	}
+	return out, nil
+}
+
 // FileAt implements FileReader: path as it was in commit, through the
 // contents API (files up to 1 MB). Commits do not change, so the answer is
 // kept long.

@@ -7,6 +7,14 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+### Added
+
+- On GitHub, a line brought in by a pull request that integrated others (a feature or
+  integration branch merged as one, often squashed) is told from the inner pull request
+  that added it, with its review discussion; the story names the integrating pull
+  request below it, and `--json` has it as `integrated_by`
+  ([ADR 0023](docs/adr/0023-follow-integration-pull-requests-to-the-inner-ones.md)).
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
