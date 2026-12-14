@@ -16,22 +16,28 @@ line happened on the inner pull request, which the main line's history no longer
 - When the story's pull request has commits that name other pull requests (merges or
   squashes of pull requests into its branch), `warum` looks among its commits, newest
   first, for the one whose change adds this line to this file, compared as the story
-  compares lines (whitespace aside). Lines shorter than four characters are not looked
-  for: too many commits add a `}`.
-- That commit's pull request is the one its message names, if the host says it is
-  merged, else the one the host lists for the commit, apart from the integrating one.
+  compares lines (whitespace aside). The line is found by its text, so it must be the
+  only line of the file that reads so, as the origin commit left it; else a pull request
+  that added the same text elsewhere could be taken for this line's, and the story says
+  why it keeps the integrating pull request. Lines shorter than four characters are not
+  looked for.
+- That commit's pull request is the one its message names, if the host says it was
+  merged with that commit, else the merged one the host lists for the commit, apart
+  from the integrating one: a message may name an earlier pull request it follows up on.
   The story is then told from it, with its review discussion and issues, and names the
-  integrating pull request below it ("Integrated by #200"). Its review discussion and
-  issues are kept too. A line committed on the integration branch itself stays with the
-  integrating pull request.
+  integrating pull request below it ("Integrated by #200"), whose review discussion,
+  issues and tickets are kept too. Its review is matched to the line by text only: the
+  line's position is the integrating pull request's. A line committed on the
+  integration branch itself stays with the integrating pull request.
 - Only on GitHub, the one supported host that lists a pull request's commits and a
   commit's changes in a way the story can use today. Other hosts tell the integrating
   pull request, as before.
-- Bounded: the commits of a pull request are listed once (at most 250, which is what
-  GitHub lists), and the changes of at most the 50 newest are read. A commit does not
-  change, so its changes are cached for long. If the line is not found in those 50, the
-  story says so; if the host fails, the story says so and tells the integrating pull
-  request.
+- Bounded: the commits of a pull request are listed once, and the changes of at most
+  the 50 newest are read. A commit does not change, so its changes are cached for long.
+- Where the answer could be wrong, it is not given: a pull request with as many commits
+  as GitHub lists (250, the oldest) or a commit whose change to the file GitHub leaves
+  out (too many files, too large a diff) keeps the integrating pull request, with a note
+  why. So do a line not found in the 50 newest commits and a host that fails.
 
 ## Consequences
 

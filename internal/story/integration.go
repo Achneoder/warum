@@ -21,11 +21,17 @@ const maxIntegrationCommits = 50
 // into the main line, often squashed, so that their review is not in the
 // history here. It returns nil if pr integrated none, or if the line's
 // pull request cannot be told; note says why, if worth saying.
-func innerPullRequest(ctx context.Context, p forge.Provider, pr *forge.PullRequest, path, content string) (inner *forge.PullRequest, note string) {
+//
+// The line is found by its text, so it must be the only line of the file
+// that reads so, as the origin commit left it: else a pull request that
+// added the same text elsewhere in the file could be taken for this
+// line's. Without opt.ReadFile that cannot be told, and pr is kept.
+func innerPullRequest(ctx context.Context, p forge.Provider, pr *forge.PullRequest, origin *Origin, content string, opt Options) (inner *forge.PullRequest, note string) {
 	cr, ok := p.(forge.CommitReader)
-	if !ok {
+	if !ok || opt.ReadFile == nil {
 		return nil, ""
 	}
+	path := origin.Path
 	want := history.Normalize(content)
 	if len(want) < 4 {
 		return nil, "" // too short to tell where it came from
@@ -37,6 +43,21 @@ func innerPullRequest(ctx context.Context, p forge.Provider, pr *forge.PullReque
 	if !integrates(p, pr.Number, commits) {
 		return nil, ""
 	}
+	if len(commits) >= forge.MaxPullCommits {
+		// The host lists only the oldest commits of a longer pull request:
+		// the line may have been changed after them.
+		return nil, fmt.Sprintf("%s integrated other pull requests; it has more commits than the code host lists, so the one that added the line cannot be told.", prRef(pr))
+	}
+	file, err := opt.ReadFile(ctx, origin.Commit, path)
+	if err != nil {
+		return nil, ""
+	}
+	if n := occurrences(file, want); n != 1 {
+		if n > 1 {
+			return nil, fmt.Sprintf("%s integrated other pull requests; the line reads the same as %d others in the file, so the one that added this one cannot be told.", prRef(pr), n-1)
+		}
+		return nil, ""
+	}
 	looked := 0
 	for i := len(commits) - 1; i >= 0 && looked < maxIntegrationCommits; i-- {
 		c := commits[i]
@@ -45,7 +66,11 @@ func innerPullRequest(ctx context.Context, p forge.Provider, pr *forge.PullReque
 		if err != nil {
 			return nil, fmt.Sprintf("Could not look into %s, which integrated other pull requests: %v", prRef(pr), err)
 		}
-		if !adds(files, path, want) {
+		added, known := adds(files, path, want)
+		if !known {
+			return nil, fmt.Sprintf("%s integrated other pull requests; the code host does not show all changes of %.10s, so the one that added the line cannot be told.", prRef(pr), c.SHA)
+		}
+		if !added {
 			continue
 		}
 		inner, err := pullRequestOf(ctx, p, pr.Number, c)
@@ -75,31 +100,47 @@ func integrates(p forge.Provider, n int, commits []forge.PullCommit) bool {
 	return false
 }
 
-// adds tells whether one of files adds a line that reads as want to path.
-func adds(files []forge.ChangedFile, path, want string) bool {
+// occurrences counts the lines of file that read as want.
+func occurrences(file []byte, want string) int {
+	n := 0
+	for _, l := range strings.Split(string(file), "\n") {
+		if history.Normalize(l) == want {
+			n++
+		}
+	}
+	return n
+}
+
+// adds tells whether one of files adds a line that reads as want to path;
+// known is false if the host left out the change to path (a large diff).
+func adds(files []forge.ChangedFile, path, want string) (added, known bool) {
 	for _, f := range files {
 		if f.Path != path {
 			continue
+		}
+		if f.Patch == "" {
+			return false, false
 		}
 		// GitHub's patch of a file has no file header: every line that
 		// starts with "+" is one the commit added.
 		for _, l := range strings.Split(f.Patch, "\n") {
 			if strings.HasPrefix(l, "+") && history.Normalize(l[1:]) == want {
-				return true
+				return true, true
 			}
 		}
 	}
-	return false
+	return false, true
 }
 
 // pullRequestOf finds the merged pull request, other than outer, that c
-// belongs to: the one its message names (a squash or merge into the
-// integration branch), else one the code host lists for it.
+// belongs to: the one its message names if it was merged with c (a squash
+// or merge into the integration branch), else one the code host lists for
+// it. A message may name an earlier pull request it follows up on.
 func pullRequestOf(ctx context.Context, p forge.Provider, outer int, c forge.PullCommit) (*forge.PullRequest, error) {
 	if n, ok := p.PullNumberFromCommit(c.Subject(), c.Message); ok && n != outer {
 		got, err := p.PullRequest(ctx, n)
 		switch {
-		case err == nil && got.State == "merged":
+		case err == nil && got.State == "merged" && got.MergeCommit == c.SHA:
 			return got, nil
 		case err != nil && !errors.Is(err, forge.ErrNotFound):
 			return nil, err
@@ -111,7 +152,7 @@ func pullRequestOf(ctx context.Context, p forge.Provider, outer int, c forge.Pul
 	}
 	var others []forge.PullRequest
 	for _, q := range prs {
-		if q.Number != outer {
+		if q.Number != outer && q.State == "merged" {
 			others = append(others, q)
 		}
 	}

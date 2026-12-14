@@ -187,7 +187,10 @@ func explain(ctx context.Context, path string, line int, opt options) (*story.St
 	if !opt.offline && !tr.Uncommitted {
 		sess.provider, notes = newProvider(ctx, g, opt.noCache)
 	}
-	st := story.BuildWith(ctx, tr, sess.provider, story.Options{SameChange: g.SameChange})
+	st := story.BuildWith(ctx, tr, sess.provider, story.Options{SameChange: g.SameChange,
+		ReadFile: func(ctx context.Context, commit, path string) ([]byte, error) {
+			return g.ReadFile(ctx, commit, path, maxRevisionSize)
+		}})
 	links, linkNotes := trackerLinks(ctx, g)
 	st.AddTickets(links)
 	notes = append(notes, linkNotes...)

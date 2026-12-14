@@ -93,3 +93,16 @@ func TestGitHubListsABoundedNumberOfPagesOfCommitsWhateverTheHostSends(t *testin
 		t.Errorf("got %d commits in %d requests, %v", len(cs), *hits, err)
 	}
 }
+
+func TestGitHubRefusesAPartialListOfACommitsChangedFiles(t *testing.T) {
+	gh, _ := newTestGitHub(t, "", nil, func(w http.ResponseWriter, _ *http.Request) {
+		items := make([]string, maxCommitFiles)
+		for i := range items {
+			items[i] = fmt.Sprintf(`{"filename":"f%d.go","patch":"+x"}`, i)
+		}
+		_, _ = w.Write([]byte(`{"files":[` + strings.Join(items, ",") + `]}`))
+	})
+	if fs, err := gh.CommitFiles(context.Background(), sha); err == nil {
+		t.Errorf("got %d files and no error; further files may hold the change asked about", len(fs))
+	}
+}

@@ -368,8 +368,12 @@ func (c *GitHub) PullRequestCommits(ctx context.Context, number int) ([]PullComm
 	return out, nil
 }
 
+// maxCommitFiles is how many changed files GitHub lists of a commit at once.
+const maxCommitFiles = 300
+
 // CommitFiles implements CommitReader. A commit does not change, so the
-// answer is kept long. GitHub lists at most 300 files of a commit.
+// answer is kept long. A commit that changes more files than GitHub lists
+// at once is an error rather than a partial answer.
 func (c *GitHub) CommitFiles(ctx context.Context, sha string) ([]ChangedFile, error) {
 	if !history.IsSHA(sha) {
 		return nil, fmt.Errorf("invalid commit %q", sha)
@@ -383,6 +387,11 @@ func (c *GitHub) CommitFiles(ctx context.Context, sha string) ([]ChangedFile, er
 	}
 	if err := c.getJSON(ctx, c.repoPath("/commits/"+sha), ttlPullsFound, false, &raw); err != nil {
 		return nil, err
+	}
+	if len(raw.Files) >= maxCommitFiles {
+		// The rest are on further pages: a change to the file asked about
+		// may be among them.
+		return nil, fmt.Errorf("commit %.10s changes more files than the code host lists at once", sha)
 	}
 	out := make([]ChangedFile, 0, len(raw.Files))
 	for _, f := range raw.Files {
