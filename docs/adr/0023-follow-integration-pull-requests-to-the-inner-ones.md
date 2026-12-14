@@ -16,7 +16,9 @@ line happened on the inner pull request, which the main line's history no longer
 - When the story's pull request has commits that name other pull requests (merges or
   squashes of pull requests into its branch), `warum` looks among its commits, newest
   first, for the one whose change adds this line to this file, compared as the story
-  compares lines (whitespace aside). The line is found by its text, so it must be the
+  compares lines (whitespace aside). A commit that removes as many such lines as it
+  adds reformatted or moved the line and is looked past; one that removes more removed
+  a copy, which an older commit may have added, so the search stops there. The line is found by its text, so it must be the
   only line of the file that reads so, as the origin commit left it; else a pull request
   that added the same text elsewhere could be taken for this line's, and the story says
   why it keeps the integrating pull request. Lines shorter than four characters are not

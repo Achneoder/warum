@@ -66,11 +66,16 @@ func innerPullRequest(ctx context.Context, p forge.Provider, pr *forge.PullReque
 		if err != nil {
 			return nil, fmt.Sprintf("Could not look into %s, which integrated other pull requests: %v", prRef(pr), err)
 		}
-		added, known := adds(files, path, want)
-		if !known {
+		net, known := added(files, path, want)
+		switch {
+		case !known:
 			return nil, fmt.Sprintf("%s integrated other pull requests; the code host does not show all changes of %.10s, so the one that added the line cannot be told.", prRef(pr), c.SHA)
-		}
-		if !added {
+		case net < 0:
+			// A copy of the line was removed: an older commit that added
+			// it may have added that copy, not this one.
+			return nil, fmt.Sprintf("%s integrated other pull requests; %.10s removed a line that read the same, so the one that added this one cannot be told.", prRef(pr), c.SHA)
+		case net == 0:
+			// Untouched, or reformatted or moved: added before.
 			continue
 		}
 		inner, err := pullRequestOf(ctx, p, pr.Number, c)
@@ -111,25 +116,31 @@ func occurrences(file []byte, want string) int {
 	return n
 }
 
-// adds tells whether one of files adds a line that reads as want to path;
-// known is false if the host left out the change to path (a large diff).
-func adds(files []forge.ChangedFile, path, want string) (added, known bool) {
+// added counts the lines that read as want which files add to path, less
+// those they remove: more than 0 if a commit brought the line, 0 if it left
+// it alone, reformatted or moved it. known is false if the host left out
+// the change to path (a large diff).
+func added(files []forge.ChangedFile, path, want string) (net int, known bool) {
 	for _, f := range files {
 		if f.Path != path {
 			continue
 		}
 		if f.Patch == "" {
-			return false, false
+			return 0, false
 		}
 		// GitHub's patch of a file has no file header: every line that
-		// starts with "+" is one the commit added.
+		// starts with "+" or "-" is one the commit added or removed.
 		for _, l := range strings.Split(f.Patch, "\n") {
-			if strings.HasPrefix(l, "+") && history.Normalize(l[1:]) == want {
-				return true, true
+			switch {
+			case l == "":
+			case l[0] == '+' && history.Normalize(l[1:]) == want:
+				net++
+			case l[0] == '-' && history.Normalize(l[1:]) == want:
+				net--
 			}
 		}
 	}
-	return false, true
+	return net, true
 }
 
 // pullRequestOf finds the merged pull request, other than outer, that c

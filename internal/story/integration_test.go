@@ -222,12 +222,12 @@ func TestALineAddedToAnotherFileIsNotTakenForThisOne(t *testing.T) {
 	}
 }
 
-func TestARemovedOrUnchangedLineIsNotTakenForAnAddedOne(t *testing.T) {
+func TestALineTheDiffOnlyShowsAroundAChangeIsNotTakenForAnAddedOne(t *testing.T) {
 	h := integration()
-	h.files[commitSHA(1)][0].Patch = "@@ -1 +1 @@\n-  return round(total, 'line');\n   return round(total, 'line');"
+	h.files[commitSHA(1)][0].Patch = "@@ -1 +1 @@\n   return round(total, 'line');\n+  return total;"
 	s := tell(integrated(), h)
-	if s.IntegratedBy != nil {
-		t.Errorf("integrated by %+v", s.IntegratedBy)
+	if s.IntegratedBy != nil || len(h.read) != 3 {
+		t.Errorf("integrated by %+v, read %v", s.IntegratedBy, h.read)
 	}
 }
 
@@ -414,5 +414,27 @@ func TestTicketsOfTheIntegratingPullRequestAreKept(t *testing.T) {
 	}
 	if strings.Join(ids, " ") != "PAY-7 PAY-123" {
 		t.Errorf("tickets = %v", ids)
+	}
+}
+
+func TestAReformattedOrMovedLineIsToldFromThePullRequestThatAddedIt(t *testing.T) {
+	h := integration()
+	h.commits[200] = append(h.commits[200], forge.PullCommit{SHA: commitSHA(3), Message: "style: format (#13)"})
+	h.pulls[13] = &forge.PullRequest{Number: 13, Title: "style: format", State: "merged", MergeCommit: commitSHA(3)}
+	h.files[commitSHA(3)] = []forge.ChangedFile{{Path: "src/billing.ts", Patch: "@@ -1,3 +1,3 @@\n-    return round(total, 'line');\n+  return round(total, 'line');"}}
+	s := tell(integrated(), h)
+	if s.PullRequest == nil || s.PullRequest.Number != 12 || len(s.Notes) != 0 {
+		t.Errorf("pull request = %+v, notes %q; want #12, which added the line #13 reformatted", s.PullRequest, s.Notes)
+	}
+}
+
+func TestARemovedCopyOfTheLineMakesItsPullRequestUnknown(t *testing.T) {
+	h := integration()
+	h.commits[200] = append(h.commits[200], forge.PullCommit{SHA: commitSHA(3), Message: "refactor: drop the copy (#13)"})
+	h.files[commitSHA(3)] = []forge.ChangedFile{{Path: "src/billing.ts", Patch: "@@ -9,3 +9,2 @@\n-  return round(total, 'line');\n }"}}
+	s := tell(integrated(), h)
+	if s.PullRequest == nil || s.PullRequest.Number != 200 || s.IntegratedBy != nil || len(h.read) != 1 ||
+		len(s.Notes) != 1 || !strings.Contains(s.Notes[0], "removed a line that read the same") {
+		t.Errorf("pull request = %+v, read %v, notes %q", s.PullRequest, h.read, s.Notes)
 	}
 }
