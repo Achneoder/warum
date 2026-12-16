@@ -173,8 +173,16 @@ func Locate(ctx context.Context, c Candidate, src knowledge.Source, fix *Fix) Ca
 	c.ReviewedLines = lines
 	c.Reviewed = knowledge.Anchor{Path: root.Path, Start: start, End: end, Fingerprint: knowledge.Fingerprint(lines), Commit: commit}
 	c, gone := followFix(ctx, c, fix)
-	if !gone && fix != nil && fix.Read != nil {
-		c, gone = followOn(ctx, c, fix.Read, fix.Then)
+	if !gone && fix != nil && fix.Read != nil && len(fix.Then) > 0 {
+		// On to the merge commit first, if followFix stopped short of it
+		// (a comment on the last commit): the integration branch went on
+		// from there.
+		if len(fix.Ends) > 0 {
+			c, gone = followOn(ctx, c, fix.Read, fix.Ends[:1])
+		}
+		if !gone {
+			c, gone = followOn(ctx, c, fix.Read, fix.Then)
+		}
 	}
 	if gone {
 		return c

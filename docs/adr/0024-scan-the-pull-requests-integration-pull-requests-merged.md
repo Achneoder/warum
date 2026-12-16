@@ -23,7 +23,10 @@ not read. ADR 0023 already follows such pull requests for the story of one line.
   branch, read through the API where the branch is gone, and on to the commit that
   merged the branch into the main line, from where this clone's history decides whether
   they are here unchanged. Found by their text alone, an untouched copy elsewhere in the
-  file could pass for lines edited since.
+  file could pass for lines edited since. `warum harvest <pull request>` follows them the
+  same way, so that it records what the scan offered: if the pull request's merge commit
+  is not in the history of HEAD, it asks the host which merged pull request contains it
+  and takes that one's merge commit if it is.
 - Every pull request asked for counts against `--limit`, integrated ones too. Listing a
   pull request's commits is not counted: it costs one to three more requests for each
   pull request read (cached), and is skipped once the limit is used up. If the limit

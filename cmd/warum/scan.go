@@ -175,6 +175,7 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 			}
 			continue
 		}
+		failures = 0 // the code host answered
 		if truncated {
 			_, _ = fmt.Fprintf(stderr, "warum harvest: %s has more commits than the code host lists; pull requests it integrated last are not read\n", refOf(p))
 		}

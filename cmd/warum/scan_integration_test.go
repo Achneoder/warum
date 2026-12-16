@@ -20,6 +20,14 @@ type integrationHost struct {
 	// files are files at commits only the code host has, by commit and
 	// path: the deleted feature branch's.
 	files map[[2]string]string
+	// forCommit are the pull requests the host lists for a commit.
+	forCommit map[string][]forge.PullRequest
+	lookups   int
+}
+
+func (h *integrationHost) PullRequestsForCommit(_ context.Context, sha string) ([]forge.PullRequest, error) {
+	h.lookups++
+	return h.forCommit[sha], nil
 }
 
 func (h *integrationHost) FileAt(_ context.Context, commit, path string) ([]byte, error) {
@@ -329,5 +337,49 @@ func TestInAnyTakesWholePathSegments(t *testing.T) {
 		if got := inAny(c.path, c.dirs); got != c.want {
 			t.Errorf("inAny(%q, %q) = %v", c.path, c.dirs, got)
 		}
+	}
+}
+
+func TestScanCountsASuccessfulListOfCommitsAsAnAnswer(t *testing.T) {
+	h := integratedRepo(t)
+	limited := errors.New("rate limit")
+	// #600 mentions #500, then two pull requests that fail; #500's commits
+	// are listed fine; then #200 fails too.
+	h.commits[600] = []forge.PullCommit{
+		{SHA: otherSHA, Message: "feat: b (#802)"}, {SHA: otherSHA, Message: "feat: a (#801)"}, {SHA: otherSHA, Message: "fix: follow-up (#500)"},
+	}
+	h.failing = map[int]error{801: limited, 802: limited, 200: limited}
+	_, errOut, code := runCmd(t, "harvest", "--scan")
+	if code != 0 || strings.Contains(errOut, "stopped") || !slices.Equal(h.asked, []int{600, 500, 801, 802, 200}) {
+		t.Errorf("exit %d, asked %v: %s", code, h.asked, errOut)
+	}
+}
+
+func TestHarvestRecordsAnIntegratedPullRequestsDiscussionWhereTheScanOffersIt(t *testing.T) {
+	r, h := integratedRepoAnd(t, "function legacy(items) {", billingLine, "}")
+	onTheDeletedBranch(h, "function legacy(items) {", billingLine, "}")
+	squash := r.Git("rev-parse", "HEAD~2")
+	h.forCommit = map[string][]forge.PullRequest{h.pr.MergeCommit: {
+		{Number: 412, State: "merged", MergeCommit: h.pr.MergeCommit},
+		{Number: 300, State: "merged", MergeCommit: otherSHA}, // merged elsewhere, not into HEAD
+		{Number: 200, State: "merged", MergeCommit: squash},
+	}}
+	// Since, the reviewed line was changed; its copy further down was not.
+	r.Write("src/billing.ts",
+		"export function total(items) {",
+		"  return items.reduce((s, i) => s + roundLine(i), 0);",
+		"}",
+		"// end",
+		"function legacy(items) {", billingLine, "}")
+	r.Commit("refactor: round lines elsewhere (#700)")
+	if _, errOut, code := runCmd(t, "harvest", "412", "1"); code != 1 || len(records(t, r)) != 0 {
+		t.Errorf("exit %d: recorded the copy for the reviewed line: %s", code, errOut)
+	}
+}
+
+func TestHarvestAsksForNoIntegratingPullRequestWhenTheMergeCommitIsHere(t *testing.T) {
+	h := integratedRepo(t) // #412's merge commit is the squash on the main line
+	if out, errOut, code := runCmd(t, "harvest", "412"); code != 0 || !strings.Contains(out, "[1] src/billing.ts:2") || h.lookups != 0 {
+		t.Errorf("exit %d, %d lookups:\n%s\n%s", code, h.lookups, out, errOut)
 	}
 }
