@@ -110,6 +110,53 @@ func TestBuildCollectsPullRequestDiscussionAndResolvedIssues(t *testing.T) {
 	}
 }
 
+// reviewed is a merged pull request #412 with comments on src/billing.ts,
+// the file of the traced line.
+func reviewed(comments ...forge.ReviewComment) *fakeProvider {
+	merged := time.Unix(100, 0)
+	return &fakeProvider{repo: shop, comments: comments,
+		prs: []forge.PullRequest{{Number: 412, Title: "Round per line item", MergedAt: &merged}}}
+}
+
+func TestADiscussionAboutTheLinesFileIsToldAfterThoseAboutTheLine(t *testing.T) {
+	p := reviewed(
+		forge.ReviewComment{ID: 1, Path: "src/billing.ts", OnFile: true, Body: "why one file for all totals?", CreatedAt: time.Unix(1, 0)},
+		forge.ReviewComment{ID: 2, InReplyTo: 1, Path: "src/billing.ts", Body: "the tax rules read them together", CreatedAt: time.Unix(2, 0)},
+		forge.ReviewComment{ID: 3, Path: "src/billing.ts", Line: 41, Body: "nit nearby", CreatedAt: time.Unix(3, 0)},
+		forge.ReviewComment{ID: 4, Path: "src/billing.ts", OriginalLine: 90, DiffHunk: "@@ -1 +1 @@\n+  return round(total, \"line\")",
+			Body: "why per line?", CreatedAt: time.Unix(4, 0)},
+	)
+	s := Build(context.Background(), traced("fix: rounding", ""), p)
+	var got []string
+	for _, th := range s.Discussion {
+		got = append(got, th.Match)
+	}
+	if strings.Join(got, ", ") != "on this line, near this line, about this file" {
+		t.Fatalf("discussion = %v; want the line's own threads before the file's, though the file's came first", got)
+	}
+	if c := s.Discussion[2].Comments; len(c) != 2 || c[1].Body != "the tax rules read them together" {
+		t.Errorf("the file thread = %+v; want it with its answer", c)
+	}
+}
+
+func TestADiscussionAboutAnotherFileIsNotTold(t *testing.T) {
+	p := reviewed(forge.ReviewComment{ID: 1, Path: "src/other.ts", OnFile: true, Body: "split this file", CreatedAt: time.Unix(1, 0)})
+	if s := Build(context.Background(), traced("fix: rounding", ""), p); len(s.Discussion) != 0 {
+		t.Errorf("discussion = %+v; the comment is on another file", s.Discussion)
+	}
+}
+
+func TestAFileCommentIsNotTakenForOneOnTheLineByItsLineFields(t *testing.T) {
+	// A comment on the file has no line, but should a host give one, the
+	// whole file is still what it is about.
+	p := reviewed(forge.ReviewComment{ID: 1, Path: "src/billing.ts", OnFile: true, Line: 42, OriginalLine: 42,
+		DiffHunk: "@@ -1 +1 @@\n+  return round(total, \"line\")", Body: "about the file", CreatedAt: time.Unix(1, 0)})
+	s := Build(context.Background(), traced("fix: rounding", ""), p)
+	if len(s.Discussion) != 1 || s.Discussion[0].Match != "about this file" {
+		t.Errorf("discussion = %+v", s.Discussion)
+	}
+}
+
 func TestBuildNeverFetchesReferencesIntoOtherRepositories(t *testing.T) {
 	p := &fakeProvider{
 		repo:   shop,

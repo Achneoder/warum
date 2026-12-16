@@ -52,10 +52,13 @@ type ReviewComment struct {
 	// to CommitID, the pull request's latest commit; they are 0 when the
 	// comment is outdated. The original fields refer to OriginalCommitID,
 	// the commit the comment was written on.
-	StartLine         int    `json:"start_line,omitempty"`
-	OriginalStartLine int    `json:"original_start_line,omitempty"`
-	CommitID          string `json:"-"`
-	OriginalCommitID  string `json:"-"`
+	StartLine         int `json:"start_line,omitempty"`
+	OriginalStartLine int `json:"original_start_line,omitempty"`
+	// OnFile is set for a comment on the whole file rather than on lines;
+	// its line fields are 0.
+	OnFile           bool   `json:"on_file,omitempty"`
+	CommitID         string `json:"-"`
+	OriginalCommitID string `json:"-"`
 	// Side is "LEFT" for a comment on removed lines, "RIGHT" otherwise.
 	Side     string `json:"-"`
 	DiffHunk string `json:"-"`
