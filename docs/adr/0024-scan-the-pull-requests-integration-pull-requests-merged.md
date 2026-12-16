@@ -19,10 +19,20 @@ not read. ADR 0023 already follows such pull requests for the story of one line.
   its discussions under "Review discussions of #12 … (integrated by #200)". A commit that
   merely mentions a pull request (a follow-up) does not count. They are recorded as any
   other: `warum harvest 12 <number>`.
-- Every pull request asked for counts against `--limit`, integrated ones too, so a scan
-  costs no more requests than before for the same limit; listing a pull request's
-  commits is one request more for each (cached). A pull request is read once, whichever
-  pull request names it first; one asked for as a mere mention is not asked for again.
+- The reviewed lines are followed to the pull request's merge commit on the integration
+  branch, read through the API where the branch is gone, and on to the commit that
+  merged the branch into the main line, from where this clone's history decides whether
+  they are here unchanged. Found by their text alone, an untouched copy elsewhere in the
+  file could pass for lines edited since.
+- Every pull request asked for counts against `--limit`, integrated ones too. Listing a
+  pull request's commits is not counted: it costs one to three more requests for each
+  pull request read (cached), and is skipped once the limit is used up. If the limit
+  ends among the pull requests one integrated, the scan says how many were not read.
+  A pull request is read once, whichever names it first; one asked for as a mere mention
+  is not asked for again, and is listed if a later one turns out to have merged it.
+- With paths, the main line's pull requests are those that changed them; of the pull
+  requests they integrated, which were not found by the paths, only the discussions on
+  them are listed.
 - One level: a pull request integrated by an integrated one is not read. If a pull
   request has as many commits as GitHub lists (250, the oldest), the scan says that the
   pull requests it integrated last are not read.
@@ -32,6 +42,8 @@ not read. ADR 0023 already follows such pull requests for the story of one line.
 ## Consequences
 
 - Teams with integration branches get their feature reviews into the scan without a
-  flag; the price is one request per pull request read, and a smaller share of the limit
-  for the main line.
+  flag; the price is a request or a few per pull request read, and a smaller share of
+  the limit for the main line.
+- Pull requests merged into the integration branch by rebase name no pull request in
+  their commits and are not found.
 - Other hosts scan as before.

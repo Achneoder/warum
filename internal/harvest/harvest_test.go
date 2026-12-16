@@ -501,3 +501,52 @@ func TestLinesThePullRequestOnlyMovedAreNotMarkedAsChanged(t *testing.T) {
 		t.Errorf("lines that only moved: %+v", got)
 	}
 }
+
+// integrated is the commit that merged the integration branch, with the
+// pull request's lines and an import added above them on the branch.
+const integrated = "3333333333333333333333333333333333333333"
+
+func throughTheBranch(reads *int, onBranch []string) Revisions {
+	return func(ctx context.Context, commit, path string) ([]string, bool) {
+		if commit == integrated && path == "src/total.ts" {
+			*reads++
+			return onBranch, onBranch != nil
+		}
+		return hostRevisions(reads)(ctx, commit, path)
+	}
+}
+
+func TestADiscussionOfAnIntegratedPullRequestIsFollowedOnToWhereItsBranchWasMerged(t *testing.T) {
+	_, s, _ := repo(t)
+	reads := 0
+	onBranch := append([]string{"import { round } from './round';", ""}, fix...)
+	got := Candidates(context.Background(), Threads(outdatedThread()), s,
+		&Fix{Read: throughTheBranch(&reads, onBranch), Then: []string{"", integrated}}, true)
+	if len(got) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	c := got[0]
+	if !c.Followed || c.Reviewed.Commit != integrated || c.Reviewed.Start != 5 || c.Reviewed.End != 7 {
+		t.Errorf("followed=%v, reviewed = %+v; want the lines as the branch was merged, and that the pull request changed them", c.Followed, c.Reviewed)
+	}
+}
+
+func TestADiscussionOfAnIntegratedPullRequestWhoseLinesTheBranchDeletedIsLost(t *testing.T) {
+	_, s, _ := repo(t)
+	reads := 0
+	got := Candidates(context.Background(), Threads(outdatedThread()), s,
+		&Fix{Read: throughTheBranch(&reads, []string{"export function total(items) {", "}"}), Then: []string{integrated}}, true)
+	if len(got) != 1 || got[0].Location.State != knowledge.Lost || got[0].Reviewed.Commit != lastCommit {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestADiscussionIsNotFollowedOnWhereTheBranchCannotBeRead(t *testing.T) {
+	_, s, _ := repo(t)
+	reads := 0
+	got := Candidates(context.Background(), Threads(outdatedThread()), s,
+		&Fix{Read: throughTheBranch(&reads, nil), Then: []string{integrated}}, true)
+	if len(got) != 1 || got[0].Reviewed.Commit != lastCommit || !got[0].Followed {
+		t.Errorf("got %+v", got)
+	}
+}

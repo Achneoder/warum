@@ -123,6 +123,11 @@ type Fix struct {
 	// files, best first: its merge commit (in this clone's history), then
 	// its last commit.
 	Ends []string
+	// Then are commits the lines went on to, best first, once followed
+	// to an end: for a pull request merged into an integration branch,
+	// the commit that merged the branch into this clone's history, from
+	// where its history takes over.
+	Then []string
 	Read Revisions
 }
 
@@ -168,6 +173,9 @@ func Locate(ctx context.Context, c Candidate, src knowledge.Source, fix *Fix) Ca
 	c.ReviewedLines = lines
 	c.Reviewed = knowledge.Anchor{Path: root.Path, Start: start, End: end, Fingerprint: knowledge.Fingerprint(lines), Commit: commit}
 	c, gone := followFix(ctx, c, fix)
+	if !gone && fix != nil && fix.Read != nil {
+		c, gone = followOn(ctx, c, fix.Read, fix.Then)
+	}
 	if gone {
 		return c
 	}
@@ -202,28 +210,48 @@ func followFix(ctx context.Context, c Candidate, fix *Fix) (_ Candidate, gone bo
 	if !c.Outdated && (len(fix.Ends) == 0 || slices.Contains(fix.Ends, from)) {
 		return c, false // on the pull request's end already, or no end known
 	}
-	before, ok := fix.Read(ctx, from, root.Path)
+	return follow(ctx, c, fix.Read, ends)
+}
+
+// followOn moves a candidate's Reviewed anchor on from where followFix
+// left it to the first of then, other than where it is, that can be read,
+// as followFix does. Unchanged if the lines are not readable where they
+// are, or no commit of then is; gone if they did not survive.
+func followOn(ctx context.Context, c Candidate, read Revisions, then []string) (_ Candidate, gone bool) {
+	from := c.Reviewed.Commit
+	if len(then) == 0 || !history.IsSHA(from) {
+		return c, false
+	}
+	return follow(ctx, c, read, then)
+}
+
+// follow moves a candidate's Reviewed anchor to the first of ends, other
+// than where it is, at which its file can be read. Unchanged if its lines
+// cannot be read where it is; gone if they did not survive.
+func follow(ctx context.Context, c Candidate, read Revisions, ends []string) (_ Candidate, gone bool) {
+	from := c.Reviewed.Commit
+	before, ok := read(ctx, from, c.Reviewed.Path)
 	if !ok || c.Reviewed.Start < 1 || c.Reviewed.End > len(before) ||
 		knowledge.Fingerprint(before[c.Reviewed.Start-1:c.Reviewed.End]) != c.Reviewed.Fingerprint {
 		return c, false
 	}
 	for _, to := range ends {
-		if to == from {
+		if to == from || !history.IsSHA(to) {
 			continue
 		}
-		after, ok := fix.Read(ctx, to, root.Path)
+		after, ok := read(ctx, to, c.Reviewed.Path)
 		if !ok {
 			continue
 		}
-		at := knowledge.Location{State: knowledge.Current, Path: root.Path, Start: c.Reviewed.Start, End: c.Reviewed.End}
+		at := knowledge.Location{State: knowledge.Current, Path: c.Reviewed.Path, Start: c.Reviewed.Start, End: c.Reviewed.End}
 		became, ok := knowledge.Became(before, after, at)
 		if !ok {
 			return c, true
 		}
 		lines := after[became.Start-1 : became.End]
-		c.Followed = became.State == knowledge.Changed
+		c.Followed = c.Followed || became.State == knowledge.Changed
 		c.ReviewedLines = lines
-		c.Reviewed = knowledge.Anchor{Path: root.Path, Start: became.Start, End: became.End,
+		c.Reviewed = knowledge.Anchor{Path: c.Reviewed.Path, Start: became.Start, End: became.End,
 			Fingerprint: knowledge.Fingerprint(lines), Commit: to}
 		return c, false
 	}

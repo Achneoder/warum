@@ -188,8 +188,8 @@ $ warum harvest --scan src/billing
 It reads the latest 30 pull requests found in the history of HEAD (`--limit` for more),
 only those that changed the given paths, and lists the discussions you could record,
 leaving out those already recorded. On GitHub it also reads the pull requests that an
-integration pull request merged into its branch, listed under it; they count against
-the limit ([ADR 0024](docs/adr/0024-scan-the-pull-requests-integration-pull-requests-merged.md)).
+integration pull request merged into its branch, listed under it with their discussions
+on the given paths; they count against the limit ([ADR 0024](docs/adr/0024-scan-the-pull-requests-integration-pull-requests-merged.md)).
 It records nothing itself: record the ones worth keeping with
 `warum harvest <pull request> <number>`
 ([ADR 0022](docs/adr/0022-scan-merged-pull-requests-for-reasons.md)).

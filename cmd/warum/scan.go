@@ -35,7 +35,7 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 		printErr(stderr, "warum harvest:", err)
 		return 1
 	}
-	var paths []string
+	var paths, under []string
 	for _, a := range args {
 		pg, rel, err := locateDir(ctx, a)
 		if err != nil || !sameDir(pg.Root, g.Root) {
@@ -46,6 +46,7 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 			rel = "."
 		}
 		paths = append(paths, ":(literal)"+rel)
+		under = append(under, rel)
 	}
 	provider, notes := harvestProvider(ctx, g, noCache)
 	if provider == nil {
@@ -103,13 +104,18 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 		return p, comments, true, false
 	}
 	// list prints the discussions of p left to record.
-	list := func(p *forge.PullRequest, comments []forge.ReviewComment, by *forge.PullRequest) {
+	list := func(p *forge.PullRequest, comments []forge.ReviewComment, by *forge.PullRequest, under []string) {
 		listed[p.Number] = true
 		read++
 		fix := &harvest.Fix{Ends: []string{p.MergeCommit, p.Head}, Read: revisions(g, provider)}
+		if by != nil {
+			// Its merge commit is on the integration branch, often not in
+			// this clone: the lines go on to where the branch was merged.
+			fix.Then = []string{by.MergeCommit}
+		}
 		var takeable []harvest.Candidate
 		for _, c := range harvest.Candidates(ctx, harvest.Threads(comments), src, fix, false) {
-			if c.Location.State == knowledge.Current && recorded[c.Root().URL] == "" {
+			if c.Location.State == knowledge.Current && recorded[c.Root().URL] == "" && inAny(c.Location.Path, under) {
 				takeable = append(takeable, c)
 			}
 		}
@@ -140,7 +146,7 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 			continue // read as integrated by a pull request merged later
 		}
 		if _, done := fetched[n]; !done && budget == 0 {
-			break
+			continue // only those fetched already are left to list
 		}
 		p, comments, ok, stop := fetch(n)
 		if stop {
@@ -154,7 +160,10 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 			_, _ = fmt.Fprintf(stderr, "warum harvest: skipped %s: not merged\n", refOf(p))
 			continue
 		}
-		list(p, comments, nil)
+		list(p, comments, nil, nil)
+		if budget == 0 {
+			continue // no pull request it integrated could be read
+		}
 
 		// The review of the pull requests it integrated, if any: their
 		// merges into its branch are not in the history here.
@@ -169,24 +178,44 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 		if truncated {
 			_, _ = fmt.Fprintf(stderr, "warum harvest: %s has more commits than the code host lists; pull requests it integrated last are not read\n", refOf(p))
 		}
+		left := 0
 		for _, in := range inner {
 			if listed[in.Number] {
 				continue
 			}
 			if _, done := fetched[in.Number]; !done && budget == 0 {
-				break
+				left++
+				continue
 			}
 			q, comments, ok, stop := fetch(in.Number)
 			if stop {
 				return stopped()
 			}
 			if ok && in.MergedWith(q) {
-				list(q, comments, p)
+				// It was not found by the paths asked about, as the main
+				// line's are: only its discussions on them are listed.
+				list(q, comments, p, under)
 			}
+		}
+		if left > 0 {
+			_, _ = fmt.Fprintf(stderr, "warum harvest: the limit was reached; %d more pull request(s) named by %s were not read (--limit)\n", left, refOf(p))
 		}
 	}
 	summary(stdout, read, found, with)
 	return 0
+}
+
+// inAny tells whether path is in one of dirs, or dirs is empty.
+func inAny(path string, dirs []string) bool {
+	if len(dirs) == 0 {
+		return true
+	}
+	for _, d := range dirs {
+		if d == "." || path == d || strings.HasPrefix(path, d+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func summary(w io.Writer, read, found, with int) {
