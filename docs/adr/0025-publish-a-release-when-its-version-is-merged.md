@@ -20,9 +20,14 @@ information beyond the commit it points to.
 ## Decision
 
 - Merging a version into `main` publishes it. On every push to `main`, the `Release`
-  workflow reads the version of the VS Code extension. If no tag `vX.Y.Z` exists for it,
-  it tests, builds and attests the release as before, then creates the tag on the pushed
-  commit and publishes the release. If the tag exists, it does nothing.
+  workflow compares the version of the VS Code extension before and after the push. If
+  the push changed it and no tag `vX.Y.Z` exists for it, the workflow tests, builds and
+  attests the release as before, then creates the tag on the pushed commit and publishes
+  the release. Otherwise it does nothing.
+- Only the push that changes the version releases it. Runs are not grouped, because
+  GitHub replaces a waiting run in a group with a later one, which would hand the
+  release to a later commit or skip it. A release run that failed or never ran is
+  re-run; a later push does not pick it up.
 - A version without a tag that is older than the newest release tag stops the workflow
   with an error instead of publishing.
 - The build tags the commit in its own clone before building, because Go writes the
@@ -32,7 +37,6 @@ information beyond the commit it points to.
   release. It creates the tag after the tests passed and the archives were attested. An
   existing tag on another commit stops it; a tag on the same commit is one an earlier
   attempt created, so re-running the failed job continues.
-- Runs on `main` wait for each other, so a second push sees the tag the first created.
 - Pushing a tag no longer publishes anything.
 
 ## Consequences

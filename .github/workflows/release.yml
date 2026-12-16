@@ -17,12 +17,6 @@ on:
 permissions:
   contents: read
 
-# A second push waits for the first to finish, so it sees the tag the first
-# one created and publishes nothing.
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   version:
     name: Version
@@ -38,16 +32,25 @@ jobs:
         id: version
         env:
           EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          v=v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' editors/vscode/package.json)
+          version() { sed -n 's/^  "version": "\(.*\)",$/\1/p'; }
+          v=v$(version <editors/vscode/package.json)
           if [[ ! $v =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::the VS Code extension's version $v is not vMAJOR.MINOR.PATCH"
             exit 1
           fi
+          # Only the push that changes the version releases it, so a run that
+          # is late or left out cannot hand the release to another commit.
+          was=
+          if [ "$EVENT" = push ] && [[ ! $BEFORE =~ ^0+$ ]]; then
+            was=v$(gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GH_REPO/contents/editors/vscode/package.json?ref=$BEFORE" | version)
+          fi
           release=false
-          if [ "$EVENT" = push ]; then
+          if [ "$EVENT" = push ] && [ "$was" != "$v" ]; then
             tags=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")')
             if ! grep -qxF -- "$v" <<<"$tags"; then
               newest=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$tags" | sort -V | tail -n 1 || true)
@@ -58,7 +61,7 @@ jobs:
               release=true
             fi
           fi
-          echo "version $v, release $release"
+          echo "version $v (before ${was:-unknown}), release $release"
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
 
