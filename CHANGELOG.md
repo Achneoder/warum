@@ -7,6 +7,8 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 ### Added
 
 - On GitHub, a line brought in by a pull request that integrated others (a feature or
@@ -91,7 +93,8 @@ The first release.
 - Code hosts: GitHub, GitLab (also self-hosted), Gitea and Forgejo (also self-hosted)
   and Bitbucket Cloud. Credentials are sent only to their own host.
 
-[Unreleased]: https://github.com/Achneoder/warum/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Achneoder/warum/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Achneoder/warum/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Achneoder/warum/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Achneoder/warum/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Achneoder/warum/releases/tag/v0.2.0

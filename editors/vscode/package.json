@@ -2,7 +2,7 @@
   "name": "warum",
   "displayName": "warum",
   "description": "Shows why code looks the way it does: the reasons recorded in the repository, on hover and next to the code, a line's story on request, and records why lines are there.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "achneoder",
   "license": "MIT",
   "repository": {
