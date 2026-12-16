@@ -79,7 +79,7 @@ func innerPullRequest(ctx context.Context, p forge.Provider, pr *forge.PullReque
 			// Untouched, or reformatted or moved: added before.
 			continue
 		}
-		inner, err := pullRequestOf(ctx, p, pr.Number, c)
+		inner, err := pullRequestOf(ctx, p, pr, c)
 		switch {
 		case err != nil:
 			return nil, fmt.Sprintf("Could not look into %s, which integrated other pull requests: %v", prRef(pr), err)
@@ -146,13 +146,14 @@ func added(files []forge.ChangedFile, path, want string) (net int, known bool) {
 
 // pullRequestOf finds the merged pull request, other than outer, that c
 // belongs to: the one its message names if it was merged with c (a squash
-// or merge into the integration branch), else one the code host lists for
-// it. A message may name an earlier pull request it follows up on.
-func pullRequestOf(ctx context.Context, p forge.Provider, outer int, c forge.PullCommit) (*forge.PullRequest, error) {
-	if n, ok := p.PullNumberFromCommit(c.Subject(), c.Message); ok && n != outer {
+// or merge into the integration branch) or into outer's branch (whose
+// commits a rebase rewrote), else one the code host lists for it. A message
+// may name an earlier pull request it follows up on.
+func pullRequestOf(ctx context.Context, p forge.Provider, outer *forge.PullRequest, c forge.PullCommit) (*forge.PullRequest, error) {
+	if n, ok := p.PullNumberFromCommit(c.Subject(), c.Message); ok && n != outer.Number {
 		got, err := p.PullRequest(ctx, n)
 		switch {
-		case err == nil && got.State == "merged" && got.MergeCommit == c.SHA:
+		case err == nil && got.State == "merged" && (got.MergeCommit == c.SHA || mergedIntoBranchOf(got, outer)):
 			return got, nil
 		case err != nil && !errors.Is(err, forge.ErrNotFound):
 			return nil, err
@@ -164,7 +165,7 @@ func pullRequestOf(ctx context.Context, p forge.Provider, outer int, c forge.Pul
 	}
 	var others []forge.PullRequest
 	for _, q := range prs {
-		if q.Number != outer && q.State == "merged" {
+		if q.Number != outer.Number && q.State == "merged" {
 			others = append(others, q)
 		}
 	}
@@ -194,10 +195,24 @@ type Integrated struct {
 }
 
 // MergedWith tells whether got, the pull request i names, was merged into
-// the integration branch: merged, with one of the commits that name it.
-// A commit may also name an earlier pull request it follows up on.
-func (i Integrated) MergedWith(got *forge.PullRequest) bool {
-	return got != nil && got.Number == i.Number && got.State == "merged" && slices.Contains(i.Commits, got.MergeCommit)
+// the branch of by, the pull request that integrated it: merged with one of
+// the commits that name it, or into by's branch, whose commits a rebase may
+// have rewritten. A commit may also name an earlier pull request it follows
+// up on.
+func (i Integrated) MergedWith(got, by *forge.PullRequest) bool {
+	return got != nil && got.Number == i.Number && got.State == "merged" &&
+		(slices.Contains(i.Commits, got.MergeCommit) || mergedIntoBranchOf(got, by))
+}
+
+// mergedIntoBranchOf tells whether got, a merged pull request, went into
+// the branch outer was opened from, before outer was merged. A rebase of
+// that branch gives the commits that brought got in new names, so they no
+// longer match got's merge commit; the branch still says where got went.
+func mergedIntoBranchOf(got, outer *forge.PullRequest) bool {
+	if outer == nil || outer.Branch == "" || got.Base != outer.Branch {
+		return false
+	}
+	return got.MergedAt == nil || outer.MergedAt == nil || !got.MergedAt.After(*outer.MergedAt)
 }
 
 // IntegratedPullRequests lists the other pull requests that commits of pr

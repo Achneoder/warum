@@ -118,6 +118,26 @@ func TestGitHubKnowsAPullRequestsLastCommitAndOnlyARealMergeCommit(t *testing.T)
 	}
 }
 
+func TestGitHubNamesTheBranchAPullRequestCameFromOnlyIfItIsInTheSameRepository(t *testing.T) {
+	gh, _ := newTestGitHub(t, "", nil, func(w http.ResponseWriter, r *http.Request) {
+		head := `{"repo":{"id":1}}` // same repository
+		switch r.URL.Path {
+		case "/repos/acme/shop/pulls/2":
+			head = `{"repo":{"id":2}}` // a fork
+		case "/repos/acme/shop/pulls/3":
+			head = `{"repo":null}` // a deleted fork
+		}
+		head = strings.Replace(head, "{", `{"ref":"feature/billing",`, 1)
+		_, _ = w.Write([]byte(`{"number":1,"title":"t","head":` + head + `,"base":{"ref":"main","repo":{"id":1}},"user":{"login":"ada"}}`))
+	})
+	for n, want := range map[int]string{1: "feature/billing", 2: "", 3: ""} {
+		p, err := gh.PullRequest(context.Background(), n)
+		if err != nil || p.Base != "main" || p.Branch != want {
+			t.Errorf("#%d: base %q, branch %q, %v; want branch %q", n, p.Base, p.Branch, err, want)
+		}
+	}
+}
+
 func TestGitLabReadsAFileAsItWasInACommit(t *testing.T) {
 	var path, query string
 	gl := newTestGitLab(t, "", func(w http.ResponseWriter, r *http.Request) {

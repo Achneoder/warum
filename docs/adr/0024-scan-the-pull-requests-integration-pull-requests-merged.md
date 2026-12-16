@@ -1,6 +1,8 @@
 # 0024. Scan the pull requests that integration pull requests merged
 
-Status: accepted · Date: 2026-12-16
+Status: accepted, amended by
+[ADR 0026](0026-recognize-pull-requests-merged-into-a-rebased-integration-branch.md) · Date:
+2026-12-16
 
 ## Context
 

@@ -23,10 +23,12 @@ type fakeHost struct {
 	// others are more pull requests without review comments, by number;
 	// failing ones answer with their error.
 	others map[int]string
-	// merged are the merge commits of some of others.
-	merged  map[int]string
-	failing map[int]error
-	asked   []int
+	// merged are the merge commits of some of others, and branches the
+	// branches some of them were opened from.
+	merged   map[int]string
+	branches map[int]string
+	failing  map[int]error
+	asked    []int
 }
 
 func (f *fakeHost) Repo() forge.Repo {
@@ -42,7 +44,7 @@ func (f *fakeHost) PullRequest(_ context.Context, n int) (*forge.PullRequest, er
 		return nil, err
 	}
 	if title, ok := f.others[n]; ok {
-		return &forge.PullRequest{Number: n, Title: title, State: "merged", MergeCommit: f.merged[n]}, nil
+		return &forge.PullRequest{Number: n, Title: title, State: "merged", MergeCommit: f.merged[n], Branch: f.branches[n]}, nil
 	}
 	if n != f.pr.Number {
 		return nil, forge.ErrNotFound

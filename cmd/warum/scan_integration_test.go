@@ -254,6 +254,34 @@ func TestScanFollowsTheLinesOfAnIntegratedPullRequestThroughTheMergeOfItsBranch(
 	}
 }
 
+// onARebasedBranch is onTheDeletedBranch where the branch was also rebased
+// before #200 merged it: the commit naming #412 is a copy, not the one
+// #412 was merged with.
+func onARebasedBranch(h *integrationHost) {
+	onTheDeletedBranch(h)
+	h.commits[200][0].SHA = "3333333333333333333333333333333333333333"
+	h.pr.Base, h.branches = "feature/billing", map[int]string{200: "feature/billing"}
+}
+
+func TestScanListsThePullRequestsMergedIntoAnIntegrationBranchThatWasRebased(t *testing.T) {
+	h := integratedRepo(t)
+	onARebasedBranch(h)
+	out, errOut, code := runCmd(t, "harvest", "--scan")
+	if code != 0 || !strings.Contains(out, "(integrated by #200)") || !strings.Contains(out, "[1] src/billing.ts:2") {
+		t.Errorf("exit %d:\n%s\n%s", code, out, errOut)
+	}
+}
+
+func TestScanLeavesOutAPullRequestARebasedBranchNamesThatWentToAnotherBranch(t *testing.T) {
+	h := integratedRepo(t)
+	onARebasedBranch(h)
+	h.pr.Base = "main"
+	out, errOut, code := runCmd(t, "harvest", "--scan")
+	if code != 0 || strings.Contains(out, "#412") || !strings.Contains(out, "Read 3 pull request(s)") {
+		t.Errorf("exit %d:\n%s\n%s", code, out, errOut)
+	}
+}
+
 func TestScanDoesNotTakeACopyOfIntegratedLinesEditedSinceForThem(t *testing.T) {
 	// A copy of the reviewed line stands further down; the reviewed one
 	// was changed on the main line since. Found by its text, the copy

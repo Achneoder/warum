@@ -1,6 +1,8 @@
 # 0023. Follow integration pull requests to the pull requests they integrated
 
-Status: accepted · Date: 2026-12-14
+Status: accepted, amended by
+[ADR 0026](0026-recognize-pull-requests-merged-into-a-rebased-integration-branch.md) · Date:
+2026-12-14
 
 ## Context
 

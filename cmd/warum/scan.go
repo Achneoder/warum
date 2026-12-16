@@ -193,7 +193,7 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 			if stop {
 				return stopped()
 			}
-			if ok && in.MergedWith(q) {
+			if ok && in.MergedWith(q, p) {
 				// It was not found by the paths asked about, as the main
 				// line's are: only its discussions on them are listed.
 				list(q, comments, p, under)
