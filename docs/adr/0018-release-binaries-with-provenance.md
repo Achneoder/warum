@@ -1,6 +1,7 @@
 # 0018. Release binaries with provenance
 
-Status: accepted · Date: 2026-12-12
+Status: accepted, its release trigger superseded by
+[ADR 0025](0025-publish-a-release-when-its-version-is-merged.md) · Date: 2026-12-12
 
 ## Context
 
