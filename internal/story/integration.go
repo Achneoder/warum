@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Achneoder/warum/internal/forge"
@@ -182,4 +183,50 @@ func prRef(pr *forge.PullRequest) string {
 		return pr.Ref
 	}
 	return fmt.Sprintf("#%d", pr.Number)
+}
+
+// Integrated is a pull request named by commits of an integrating one.
+type Integrated struct {
+	Number int
+	// Commits are the commits that name it, newest first. It was merged
+	// into the integration branch if it was merged with one of them.
+	Commits []string
+}
+
+// MergedWith tells whether got, the pull request i names, was merged into
+// the integration branch: merged, with one of the commits that name it.
+// A commit may also name an earlier pull request it follows up on.
+func (i Integrated) MergedWith(got *forge.PullRequest) bool {
+	return got != nil && got.Number == i.Number && got.State == "merged" && slices.Contains(i.Commits, got.MergeCommit)
+}
+
+// IntegratedPullRequests lists the other pull requests that commits of pr
+// name, newest first: the ones it integrated, once confirmed with
+// MergedWith. It is empty if the code host cannot list a pull request's
+// commits. truncated is set if pr has more commits than the host lists, so
+// that the pull requests merged into it last may be missing.
+func IntegratedPullRequests(ctx context.Context, p forge.Provider, pr *forge.PullRequest) (out []Integrated, truncated bool, err error) {
+	cr, ok := p.(forge.CommitReader)
+	if !ok {
+		return nil, false, nil
+	}
+	commits, err := cr.PullRequestCommits(ctx, pr.Number)
+	if err != nil {
+		return nil, false, err
+	}
+	at := map[int]int{}
+	for i := len(commits) - 1; i >= 0; i-- {
+		c := commits[i]
+		n, ok := p.PullNumberFromCommit(c.Subject(), c.Message)
+		if !ok || n == pr.Number {
+			continue
+		}
+		if j, seen := at[n]; seen {
+			out[j].Commits = append(out[j].Commits, c.SHA)
+			continue
+		}
+		at[n] = len(out)
+		out = append(out, Integrated{Number: n, Commits: []string{c.SHA}})
+	}
+	return out, len(commits) >= forge.MaxPullCommits, nil
 }

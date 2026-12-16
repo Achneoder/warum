@@ -501,3 +501,78 @@ func TestLinesThePullRequestOnlyMovedAreNotMarkedAsChanged(t *testing.T) {
 		t.Errorf("lines that only moved: %+v", got)
 	}
 }
+
+// integrated is the commit that merged the integration branch, with the
+// pull request's lines and an import added above them on the branch.
+const integrated = "3333333333333333333333333333333333333333"
+
+func throughTheBranch(reads *int, onBranch []string) Revisions {
+	return func(ctx context.Context, commit, path string) ([]string, bool) {
+		if commit == integrated && path == "src/total.ts" {
+			*reads++
+			return onBranch, onBranch != nil
+		}
+		return hostRevisions(reads)(ctx, commit, path)
+	}
+}
+
+func TestADiscussionOfAnIntegratedPullRequestIsFollowedOnToWhereItsBranchWasMerged(t *testing.T) {
+	_, s, _ := repo(t)
+	reads := 0
+	onBranch := append([]string{"import { round } from './round';", ""}, fix...)
+	got := Candidates(context.Background(), Threads(outdatedThread()), s,
+		&Fix{Read: throughTheBranch(&reads, onBranch), Then: []string{"", integrated}}, true)
+	if len(got) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	c := got[0]
+	if !c.Followed || c.Reviewed.Commit != integrated || c.Reviewed.Start != 5 || c.Reviewed.End != 7 {
+		t.Errorf("followed=%v, reviewed = %+v; want the lines as the branch was merged, and that the pull request changed them", c.Followed, c.Reviewed)
+	}
+}
+
+func TestADiscussionOfAnIntegratedPullRequestWhoseLinesTheBranchDeletedIsLost(t *testing.T) {
+	_, s, _ := repo(t)
+	reads := 0
+	got := Candidates(context.Background(), Threads(outdatedThread()), s,
+		&Fix{Read: throughTheBranch(&reads, []string{"export function total(items) {", "}"}), Then: []string{integrated}}, true)
+	if len(got) != 1 || got[0].Location.State != knowledge.Lost || got[0].Reviewed.Commit != lastCommit {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestADiscussionIsNotFollowedOnWhereTheBranchCannotBeRead(t *testing.T) {
+	_, s, _ := repo(t)
+	reads := 0
+	got := Candidates(context.Background(), Threads(outdatedThread()), s,
+		&Fix{Read: throughTheBranch(&reads, nil), Then: []string{integrated}}, true)
+	if len(got) != 1 || got[0].Reviewed.Commit != lastCommit || !got[0].Followed {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestADiscussionOnThePullRequestsLastCommitIsFollowedThroughItsMergeBeforeTheBranchMerge(t *testing.T) {
+	_, s, _ := repo(t)
+	const merge = "4444444444444444444444444444444444444444"
+	// Not outdated: on the pull request's last commit, reviewedCommit.
+	cs := []forge.ReviewComment{
+		{ID: 10, Path: "src/total.ts", Line: 3, CommitID: reviewedCommit, OriginalLine: 3, OriginalCommitID: reviewedCommit,
+			Side: "RIGHT", DiffHunk: hunk, Body: "Why per line?", Author: "rev", CreatedAt: at(1)},
+		{ID: 11, InReplyTo: 10, Path: "src/total.ts", Body: "The tax authority.", Author: "dev", CreatedAt: at(2)},
+	}
+	// Its merge into the branch dropped the lines; the branch, merged,
+	// has them again, from another pull request.
+	read := func(_ context.Context, commit, _ string) ([]string, bool) {
+		switch commit {
+		case merge:
+			return []string{"export function total(items) {", "}"}, true
+		case reviewedCommit, integrated:
+			return reviewedVersion, true
+		}
+		return nil, false
+	}
+	got := Candidates(context.Background(), Threads(cs), s, &Fix{Ends: []string{merge, reviewedCommit}, Read: read, Then: []string{integrated}}, true)
+	if len(got) != 1 || got[0].Location.State != knowledge.Lost {
+		t.Errorf("got %+v; lines the merge dropped were taken for those another pull request brought back", got)
+	}
+}

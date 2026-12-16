@@ -7,6 +7,13 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+### Added
+
+- On GitHub, `warum harvest --scan` also reads the pull requests that an integration
+  pull request merged into its branch, and lists their review discussions under it
+  ("integrated by #200"); they count against `--limit`
+  ([ADR 0024](docs/adr/0024-scan-the-pull-requests-integration-pull-requests-merged.md)).
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

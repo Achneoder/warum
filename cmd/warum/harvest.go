@@ -109,7 +109,8 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	store := &knowledge.Store{Root: g.Root, Git: g}
 	src := harvest.Memo(store)
-	fix := &harvest.Fix{Ends: []string{p.MergeCommit, p.Head}, Read: revisions(g, provider)}
+	fix := &harvest.Fix{Ends: []string{p.MergeCommit, p.Head}, Read: revisions(g, provider),
+		Then: mergedOnto(ctx, g, provider, p, nil)}
 	threads := harvest.Threads(comments)
 	answered := harvest.Answered(threads)
 	recorded := recordedDiscussions(store)
@@ -414,6 +415,43 @@ func revisions(g *history.Git, p forge.Provider) harvest.Revisions {
 		seen[k] = lines
 		return lines, true
 	}
+}
+
+// mergedOnto is where the lines of pull request p went on to if it was
+// merged into an integration branch whose commits are not in the history
+// of HEAD (a squashed one): the merge commit of the pull request that
+// merged the branch, by if known, else the one the host lists for p's
+// merge commit that is in that history. Nil if p's merge commit is in it,
+// where its history decides, or no such pull request is found. The scan
+// and harvest of one pull request follow the lines alike through it, so
+// that what the scan offers is recorded.
+func mergedOnto(ctx context.Context, g *history.Git, provider forge.Provider, p, by *forge.PullRequest) []string {
+	head := g.Head(ctx)
+	if !history.IsSHA(p.MergeCommit) || head == "" {
+		return nil
+	}
+	if in, err := g.IsAncestor(ctx, p.MergeCommit, head); err == nil && in {
+		return nil
+	}
+	if by != nil {
+		return []string{by.MergeCommit}
+	}
+	prs, err := provider.PullRequestsForCommit(ctx, p.MergeCommit)
+	if err != nil {
+		return nil
+	}
+	for _, q := range prs {
+		// Only a merge into HEAD counts: p itself, whose merge commit is
+		// not in it, and open pull requests (their merge commit is a test
+		// merge) are left out by that.
+		if !history.IsSHA(q.MergeCommit) {
+			continue
+		}
+		if in, err := g.IsAncestor(ctx, q.MergeCommit, head); err == nil && in {
+			return []string{q.MergeCommit}
+		}
+	}
+	return nil
 }
 
 // maxRevisionSize bounds the files compared to follow reviewed lines.
