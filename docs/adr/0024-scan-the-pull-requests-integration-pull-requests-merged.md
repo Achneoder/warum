@@ -36,7 +36,10 @@ not read. ADR 0023 already follows such pull requests for the story of one line.
 - With paths, the main line's pull requests are those that changed them; of the pull
   requests they integrated, which were not found by the paths, only the discussions on
   them are listed.
-- One level: a pull request integrated by an integrated one is not read. If a pull
+- The pull requests found are those named by the integrating pull request's commits.
+  An integrated pull request that was itself merged with a merge commit brings its
+  commits along, so the ones it integrated are found and read too; one that was
+  squashed does not, and they are not. If a pull
   request has as many commits as GitHub lists (250, the oldest), the scan says that the
   pull requests it integrated last are not read.
 - A commit list the host fails to give counts among the failures in a row that stop the

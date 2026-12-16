@@ -383,3 +383,38 @@ func TestHarvestAsksForNoIntegratingPullRequestWhenTheMergeCommitIsHere(t *testi
 		t.Errorf("exit %d, %d lookups:\n%s\n%s", code, h.lookups, out, errOut)
 	}
 }
+
+func TestScanAndHarvestAgreeOnABranchMergedWithAMergeCommit(t *testing.T) {
+	r, host := reviewedRepo(t)
+	main := r.Git("rev-parse", "--abbrev-ref", "HEAD")
+	r.Git("checkout", "-q", "-b", "billing")
+	r.Write("src/billing.ts", "export function total(items) {", billingLine, "}", "// end")
+	r.Commit("feat(billing): round per line (#412)")
+	inner := r.Git("rev-parse", "HEAD")
+	// The branch changed the reviewed line again before it was merged.
+	r.Write("src/billing.ts", "export function total(items) {", "  return items.reduce((s, i) => s + roundLine(i), 0);", "}", "// end")
+	r.Commit("chore: tweak")
+	tweak := r.Git("rev-parse", "HEAD")
+	r.Git("checkout", "-q", main)
+	r.Git("merge", "-q", "--no-ff", "-m", "Merge pull request #200 from acme/billing", "billing")
+	host.pr.State, host.pr.MergeCommit, host.pr.Head = "merged", inner, inner
+	for i := range host.comments {
+		if host.comments[i].CommitID != "" {
+			host.comments[i].CommitID, host.comments[i].OriginalCommitID = inner, inner
+		}
+	}
+	host.others = map[int]string{200: "Integrate the billing branch"}
+	host.merged = map[int]string{200: r.Git("rev-parse", "HEAD")}
+	h := &integrationHost{fakeHost: host, commits: map[int][]forge.PullCommit{
+		200: {{SHA: inner, Message: "feat(billing): round per line (#412)"}, {SHA: tweak, Message: "chore: tweak"}},
+	}}
+	harvestProvider = func(context.Context, *history.Git, bool) (forge.Provider, []string) { return h, nil }
+
+	out, _, code := runCmd(t, "harvest", "--scan")
+	if code != 0 || strings.Contains(out, "[1]") || !slices.Equal(h.asked, []int{200, 412}) {
+		t.Errorf("exit %d, asked %v: the scan offers a discussion whose lines were changed since:\n%s", code, h.asked, out)
+	}
+	if _, _, code := runCmd(t, "harvest", "412", "1"); code != 1 || len(records(t, r)) != 0 {
+		t.Errorf("exit %d: harvest recorded it", code)
+	}
+}

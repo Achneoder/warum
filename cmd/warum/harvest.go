@@ -110,7 +110,7 @@ func runHarvest(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	store := &knowledge.Store{Root: g.Root, Git: g}
 	src := harvest.Memo(store)
 	fix := &harvest.Fix{Ends: []string{p.MergeCommit, p.Head}, Read: revisions(g, provider),
-		Then: mergedOnto(ctx, g, provider, p)}
+		Then: mergedOnto(ctx, g, provider, p, nil)}
 	threads := harvest.Threads(comments)
 	answered := harvest.Answered(threads)
 	recorded := recordedDiscussions(store)
@@ -419,16 +419,22 @@ func revisions(g *history.Git, p forge.Provider) harvest.Revisions {
 
 // mergedOnto is where the lines of pull request p went on to if it was
 // merged into an integration branch whose commits are not in the history
-// of HEAD, as the scan follows them: the merge commit of the pull request
-// that merged the branch, if that is in it. Nil if p's merge commit is,
-// or no such pull request is found.
-func mergedOnto(ctx context.Context, g *history.Git, provider forge.Provider, p *forge.PullRequest) []string {
+// of HEAD (a squashed one): the merge commit of the pull request that
+// merged the branch, by if known, else the one the host lists for p's
+// merge commit that is in that history. Nil if p's merge commit is in it,
+// where its history decides, or no such pull request is found. The scan
+// and harvest of one pull request follow the lines alike through it, so
+// that what the scan offers is recorded.
+func mergedOnto(ctx context.Context, g *history.Git, provider forge.Provider, p, by *forge.PullRequest) []string {
 	head := g.Head(ctx)
 	if !history.IsSHA(p.MergeCommit) || head == "" {
 		return nil
 	}
 	if in, err := g.IsAncestor(ctx, p.MergeCommit, head); err == nil && in {
 		return nil
+	}
+	if by != nil {
+		return []string{by.MergeCommit}
 	}
 	prs, err := provider.PullRequestsForCommit(ctx, p.MergeCommit)
 	if err != nil {

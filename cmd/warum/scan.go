@@ -109,9 +109,10 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 		read++
 		fix := &harvest.Fix{Ends: []string{p.MergeCommit, p.Head}, Read: revisions(g, provider)}
 		if by != nil {
-			// Its merge commit is on the integration branch, often not in
-			// this clone: the lines go on to where the branch was merged.
-			fix.Then = []string{by.MergeCommit}
+			// Its merge commit is on the integration branch, not in this
+			// clone if that was squashed: the lines go on to where the
+			// branch was merged.
+			fix.Then = mergedOnto(ctx, g, provider, p, by)
 		}
 		var takeable []harvest.Candidate
 		for _, c := range harvest.Candidates(ctx, harvest.Threads(comments), src, fix, false) {
