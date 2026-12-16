@@ -57,7 +57,7 @@ Download the archive for your platform from the
 repository's release workflow from a tagged commit:
 
 ```sh
-gh attestation verify warum_0.6.0_linux_amd64.tar.gz --repo Achneoder/warum
+gh attestation verify warum_0.6.1_linux_amd64.tar.gz --repo Achneoder/warum
 ```
 
 `SHA256SUMS` in the release lists the checksum of every file
@@ -269,7 +269,7 @@ selected lines are there, as `warum confirm` does
 
 **VS Code:** install `warum-<version>.vsix` from the
 [release](https://github.com/Achneoder/warum/releases/latest) with
-`code --install-extension warum-0.6.0.vsix`, or build it from
+`code --install-extension warum-0.6.1.vsix`, or build it from
 [`editors/vscode`](editors/vscode). It starts `warum lsp` and does not run in untrusted
 workspaces. Right-click a line and choose **warum: Why Is This Line Here?** to see its
 story beside the code. To keep a reason, select the lines and choose **warum: Record Why
@@ -332,7 +332,7 @@ Other MCP clients take the same command in their configuration:
 
 ## Status
 
-**[v0.6.0](CHANGELOG.md)**: archaeology, through integration pull requests on GitHub,
+**[v0.6.1](CHANGELOG.md)**: archaeology, through integration pull requests on GitHub,
 confirmed reasons stored in the repository, read-only tools for AI agents, a check for
 hooks and CI, reasons and line stories in the editor, recording reasons from it, reasons
 harvested from review discussions, also across the pull requests merged last and those
