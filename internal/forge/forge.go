@@ -29,6 +29,12 @@ type PullRequest struct {
 	// names, or empty where the host does not say.
 	Head        string `json:"-"`
 	MergeCommit string `json:"-"`
+	// Base is the branch the pull request was opened against. Branch is
+	// the one it was opened from, if that is in the same repository: a
+	// branch of a fork can share a name with one here. Empty where the
+	// host does not say.
+	Base   string `json:"-"`
+	Branch string `json:"-"`
 }
 
 // IsMergeRequest reports whether the host calls it a merge request.

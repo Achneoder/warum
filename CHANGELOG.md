@@ -7,6 +7,14 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+### Fixed
+
+- On GitHub, pull requests merged into an integration branch that was rebased before it
+  was merged are now recognized: by the scan, which lists their review discussions, and
+  in the story of a line they brought. Before, the rewritten commits made them look like
+  mere mentions
+  ([ADR 0026](docs/adr/0026-recognize-pull-requests-merged-into-a-rebased-integration-branch.md)).
+
 ## [0.6.0] - 2026-12-16
 
 ### Added

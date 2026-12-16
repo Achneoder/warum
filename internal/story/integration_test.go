@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Achneoder/warum/internal/forge"
 	"github.com/Achneoder/warum/internal/trace"
@@ -451,7 +452,7 @@ func TestThePullRequestsAnIntegratingOneNamesAreListedNewestFirstWithTheirCommit
 		t.Errorf("integrated = %v", got)
 	}
 	h.pulls[11].MergeCommit = commitSHA(0)
-	if !got[0].MergedWith(h.pulls[11]) || got[1].MergedWith(h.pulls[11]) {
+	if !got[0].MergedWith(h.pulls[11], h.pulls[200]) || got[1].MergedWith(h.pulls[11], h.pulls[200]) {
 		t.Error("merged with one of the commits naming it, #11 was integrated; #12 is another pull request")
 	}
 	for _, p := range []*forge.PullRequest{
@@ -461,9 +462,85 @@ func TestThePullRequestsAnIntegratingOneNamesAreListedNewestFirstWithTheirCommit
 		{Number: 11, State: "merged"},
 		{Number: 12, State: "merged", MergeCommit: commitSHA(0)},
 	} {
-		if got[0].MergedWith(p) {
+		if got[0].MergedWith(p, h.pulls[200]) {
 			t.Errorf("MergedWith(%+v) = true", p)
 		}
+	}
+}
+
+// rebased is the integration of #200 after its branch was rebased: the
+// commits naming #11 and #12 are copies, not the commits they were merged
+// with.
+func rebased() *integrationHost {
+	h := integration()
+	at := func(day int) *time.Time { t := time.Date(2026, 6, day, 0, 0, 0, 0, time.UTC); return &t }
+	h.pulls[200].Branch, h.pulls[200].MergedAt = "feature/billing", at(20)
+	h.pulls[11].Base, h.pulls[11].MergeCommit, h.pulls[11].MergedAt = "feature/billing", commitSHA(10), at(2)
+	h.pulls[12].Base, h.pulls[12].MergeCommit, h.pulls[12].MergedAt = "feature/billing", commitSHA(11), at(3)
+	return h
+}
+
+// named is the entry for pull request n among those #200 names.
+func named(t *testing.T, h *integrationHost, n int) Integrated {
+	t.Helper()
+	got, _, err := IntegratedPullRequests(context.Background(), h, h.pulls[200])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range got {
+		if in.Number == n {
+			return in
+		}
+	}
+	t.Fatalf("#%d is not among %v", n, got)
+	return Integrated{}
+}
+
+func TestAPullRequestMergedIntoTheIntegrationBranchIsIntegratedAfterARebaseRewroteItsCommit(t *testing.T) {
+	h := rebased()
+	if !named(t, h, 11).MergedWith(h.pulls[11], h.pulls[200]) || !named(t, h, 12).MergedWith(h.pulls[12], h.pulls[200]) {
+		t.Error("pull requests merged into #200's branch were not taken for integrated once a rebase renamed their commits")
+	}
+}
+
+func TestAPullRequestNamedOnARebasedBranchButMergedElsewhereIsNotIntegrated(t *testing.T) {
+	for name, change := range map[string]func(h *integrationHost){
+		"merged into another branch": func(h *integrationHost) { h.pulls[11].Base = "main" },
+		"merged after the integrating pull request": func(h *integrationHost) {
+			later := h.pulls[200].MergedAt.AddDate(0, 0, 1)
+			h.pulls[11].MergedAt = &later
+		},
+		"not merged": func(h *integrationHost) { h.pulls[11].State = "closed" },
+		"integrating from a fork, whose branch names say nothing here": func(h *integrationHost) { h.pulls[200].Branch = "" },
+		"an empty base on both sides":                                  func(h *integrationHost) { h.pulls[200].Branch, h.pulls[11].Base = "", "" },
+	} {
+		h := rebased()
+		change(h)
+		if named(t, h, 11).MergedWith(h.pulls[11], h.pulls[200]) {
+			t.Errorf("%s: #11 was taken for integrated by #200", name)
+		}
+	}
+	h := rebased()
+	if named(t, h, 11).MergedWith(h.pulls[11], nil) {
+		t.Error("without the integrating pull request, a rewritten commit was taken for #11's")
+	}
+}
+
+func TestALineFromAPullRequestMergedIntoARebasedIntegrationBranchIsToldFromIt(t *testing.T) {
+	h := rebased()
+	s := tell(integrated(), h)
+	if s.PullRequest == nil || s.PullRequest.Number != 12 || s.IntegratedBy == nil || s.IntegratedBy.Number != 200 {
+		t.Errorf("pull request = %+v, integrated by %+v; want #12 integrated by #200", s.PullRequest, s.IntegratedBy)
+	}
+}
+
+func TestALineFromAPullRequestMergedElsewhereIsNotToldFromItAfterARebase(t *testing.T) {
+	h := rebased()
+	h.pulls[12].Base = "main"
+	h.forCommit = map[string][]forge.PullRequest{commitSHA(1): {*h.pulls[200]}}
+	s := tell(integrated(), h)
+	if s.PullRequest == nil || s.PullRequest.Number != 200 || s.IntegratedBy != nil {
+		t.Errorf("pull request = %+v, integrated by %+v; #12 went to another branch", s.PullRequest, s.IntegratedBy)
 	}
 }
 

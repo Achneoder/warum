@@ -110,17 +110,26 @@ type ghUser struct {
 }
 
 type ghPull struct {
-	Number   int        `json:"number"`
-	Title    string     `json:"title"`
-	Body     string     `json:"body"`
-	HTMLURL  string     `json:"html_url"`
-	State    string     `json:"state"`
-	MergedAt *time.Time `json:"merged_at"`
-	User     ghUser     `json:"user"`
-	Head     struct {
-		SHA string `json:"sha"`
-	} `json:"head"`
-	MergeCommitSHA string `json:"merge_commit_sha"`
+	Number         int        `json:"number"`
+	Title          string     `json:"title"`
+	Body           string     `json:"body"`
+	HTMLURL        string     `json:"html_url"`
+	State          string     `json:"state"`
+	MergedAt       *time.Time `json:"merged_at"`
+	User           ghUser     `json:"user"`
+	Head           ghBranch   `json:"head"`
+	Base           ghBranch   `json:"base"`
+	MergeCommitSHA string     `json:"merge_commit_sha"`
+}
+
+// ghBranch is one side of a pull request. Repo is null when the fork it
+// came from was deleted.
+type ghBranch struct {
+	SHA  string `json:"sha"`
+	Ref  string `json:"ref"`
+	Repo *struct {
+		ID int64 `json:"id"`
+	} `json:"repo"`
 }
 
 func (p ghPull) convert() PullRequest {
@@ -137,6 +146,10 @@ func (p ghPull) convert() PullRequest {
 	}
 	if p.MergedAt != nil && history.IsSHA(p.MergeCommitSHA) {
 		pr.MergeCommit = p.MergeCommitSHA
+	}
+	pr.Base = p.Base.Ref
+	if p.Head.Repo != nil && p.Base.Repo != nil && p.Head.Repo.ID == p.Base.Repo.ID {
+		pr.Branch = p.Head.Ref
 	}
 	return pr
 }
