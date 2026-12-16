@@ -7,6 +7,13 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+### Added
+
+- On GitHub, the story of a line also shows review discussions about the line's whole
+  file, after those on and near the line ("Review discussion about this file"). In the
+  JSON output such comments carry `on_file`
+  ([ADR 0027](docs/adr/0027-tell-review-discussions-about-the-lines-file.md)).
+
 ## [0.6.1] - 2026-12-16
 
 ### Fixed

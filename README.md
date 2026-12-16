@@ -40,7 +40,8 @@ response time constant, so attackers cannot tell which accounts exist.
 2. Looks past commits that only **reformatted**, **re-wrapped** or **moved** the line, even
    when the move adapted it slightly. Every skipped commit is listed.
 3. Finds the pull request that merged the origin commit, the **review discussion about
-   that line**, and the issues it resolves or mentions. On GitHub, if that pull request
+   that line** (on GitHub also one about its whole file), and the issues it resolves or
+   mentions. On GitHub, if that pull request
    integrated others (a feature branch merged as one), it finds the inner pull request
    that added the line
    ([ADR 0023](docs/adr/0023-follow-integration-pull-requests-to-the-inner-ones.md)).

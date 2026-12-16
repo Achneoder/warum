@@ -121,7 +121,8 @@ type LinkedIssue struct {
 // Thread is a review conversation relevant to the line.
 type Thread struct {
 	// Match says why the thread is shown: "on this line" when the reviewed
-	// code contains the line, "near this line" when it is a few lines away.
+	// code contains the line, "near this line" when it is a few lines away,
+	// "about this file" when it was started on the whole file.
 	Match    string                `json:"match"`
 	Comments []forge.ReviewComment `json:"comments"`
 }
@@ -379,18 +380,23 @@ func relevantThreads(comments []forge.ReviewComment, places []place) []Thread {
 	return out
 }
 
+// rate scores how closely comment c concerns one of places: 3 on the
+// line, 2 near it, 1 on its whole file, 0 not at all.
 func rate(c forge.ReviewComment, places []place) (int, string) {
 	best, match := 0, ""
 	for _, pl := range places {
 		if pl.path == "" || c.Path != pl.path {
 			continue
 		}
+		if c.OnFile {
+			return 1, "about this file"
+		}
 		if n := history.Normalize(pl.content); len(n) >= 4 && hunkContains(c.DiffHunk, n) {
-			return 2, "on this line"
+			return 3, "on this line"
 		}
 		for _, l := range []int{c.Line, c.OriginalLine} {
 			if pl.line > 0 && l > 0 && abs(l-pl.line) <= nearLines {
-				best, match = 1, "near this line"
+				best, match = 2, "near this line"
 			}
 		}
 	}

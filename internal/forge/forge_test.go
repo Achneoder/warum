@@ -255,11 +255,12 @@ func TestGitHubReadsWhereAReviewCommentIsAndWhoWroteIt(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	gh, _ := newTestGitHub(t, "", nil, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, `[{"id":1,"path":"a.go","line":5,"start_line":3,"original_line":7,"original_start_line":6,
-			"commit_id":%q,"original_commit_id":"--upload-pack=evil","side":"RIGHT","body":"b","user":{"login":"Copilot","type":"Bot"}},
-			{"id":2,"path":"a.go","line":null,"body":"c","user":{"login":"ada","type":"User"}}]`, sha)
+			"commit_id":%q,"original_commit_id":"--upload-pack=evil","side":"RIGHT","body":"b","user":{"login":"Copilot","type":"Bot"},"subject_type":"line"},
+			{"id":2,"path":"a.go","line":null,"body":"c","user":{"login":"ada","type":"User"}},
+			{"id":3,"path":"a.go","line":null,"original_line":null,"body":"d","user":{"login":"ada","type":"User"},"subject_type":"file"}]`, sha)
 	})
 	cs, err := gh.ReviewComments(context.Background(), 9)
-	if err != nil || len(cs) != 2 {
+	if err != nil || len(cs) != 3 {
 		t.Fatalf("%v %+v", err, cs)
 	}
 	c := cs[0]
@@ -271,5 +272,8 @@ func TestGitHubReadsWhereAReviewCommentIsAndWhoWroteIt(t *testing.T) {
 	}
 	if cs[1].Line != 0 || cs[1].AuthorIsBot {
 		t.Errorf("outdated comment by a person = %+v", cs[1])
+	}
+	if c.OnFile || cs[1].OnFile || !cs[2].OnFile {
+		t.Errorf("on the file: %v, %v, %v; want only the comment GitHub says is on the file", c.OnFile, cs[1].OnFile, cs[2].OnFile)
 	}
 }

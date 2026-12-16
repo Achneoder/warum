@@ -28,3 +28,4 @@
 | [0024](0024-scan-the-pull-requests-integration-pull-requests-merged.md)          | Scan the pull requests that integration pull requests merged          | accepted |
 | [0025](0025-publish-a-release-when-its-version-is-merged.md)                     | Publish a release when its version is merged                          | accepted |
 | [0026](0026-recognize-pull-requests-merged-into-a-rebased-integration-branch.md) | Recognize pull requests merged into a rebased integration branch      | accepted |
+| [0027](0027-tell-review-discussions-about-the-lines-file.md)                     | Tell review discussions about the line's file                         | accepted |

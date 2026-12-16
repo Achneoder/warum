@@ -197,6 +197,7 @@ type ghComment struct {
 	HTMLURL           string    `json:"html_url"`
 	CreatedAt         time.Time `json:"created_at"`
 	User              ghUser    `json:"user"`
+	SubjectType       string    `json:"subject_type"`
 }
 
 // ReviewComments lists the line comments of a pull request's reviews.
@@ -212,7 +213,7 @@ func (c *GitHub) ReviewComments(ctx context.Context, number int) ([]ReviewCommen
 			rc := ReviewComment{ID: r.ID, InReplyTo: r.InReplyToID, Path: r.Path, DiffHunk: r.DiffHunk,
 				Body: r.Body, Author: r.User.Login, AuthorIsBot: r.User.Type == "Bot", URL: r.HTMLURL,
 				CreatedAt: r.CreatedAt, Side: r.Side, Line: deref(r.Line), OriginalLine: deref(r.OriginalLine),
-				StartLine: deref(r.StartLine), OriginalStartLine: deref(r.OriginalStartLine)}
+				StartLine: deref(r.StartLine), OriginalStartLine: deref(r.OriginalStartLine), OnFile: r.SubjectType == "file"}
 			// Only full commit names are passed on: they reach git.
 			if history.IsSHA(r.CommitID) {
 				rc.CommitID = r.CommitID
