@@ -53,7 +53,7 @@ jobs:
           if [ "$EVENT" = push ] && [ "$was" != "$v" ]; then
             tags=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")')
             if ! grep -qxF -- "$v" <<<"$tags"; then
-              newest=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$tags" | sort -V | tail -n 1 || true)
+              newest=$(grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' <<<"$tags" | sort -V | tail -n 1 || true)
               if [ -n "$newest" ] && [ "$(printf '%s\n%s\n' "$newest" "$v" | sort -V | tail -n 1)" != "$v" ]; then
                 echo "::error::version $v has no tag but is older than the released $newest"
                 exit 1
