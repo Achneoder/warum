@@ -1,10 +1,12 @@
 name: Release
 
-# A tag vX.Y.Z builds, tests and publishes a release. Pull requests that
-# touch the release build run it without publishing.
+# Merging a version that has no tag yet into main publishes it: the version is
+# the VS Code extension's, set together with the changelog by a release pull
+# request (ADR 0025). Pull requests that touch the release build run it without
+# publishing.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -16,8 +18,57 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version() { sed -n 's/^  "version": "\(.*\)",$/\1/p'; }
+          v=v$(version <editors/vscode/package.json)
+          if [[ ! $v =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::the VS Code extension's version $v is not vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          # Only the push that changes the version releases it, so a run that
+          # is late or left out cannot hand the release to another commit.
+          was=
+          if [ "$EVENT" = push ] && [[ ! $BEFORE =~ ^0+$ ]]; then
+            was=v$(gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GH_REPO/contents/editors/vscode/package.json?ref=$BEFORE" | version)
+          fi
+          release=false
+          if [ "$EVENT" = push ] && [ "$was" != "$v" ]; then
+            tags=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")')
+            if ! grep -qxF -- "$v" <<<"$tags"; then
+              newest=$(grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' <<<"$tags" | sort -V | tail -n 1 || true)
+              if [ -n "$newest" ] && [ "$(printf '%s\n%s\n' "$newest" "$v" | sort -V | tail -n 1)" != "$v" ]; then
+                echo "::error::version $v has no tag but is older than the released $newest"
+                exit 1
+              fi
+              release=true
+            fi
+          fi
+          echo "version $v (before ${was:-unknown}), release $release"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build
+    needs: version
+    if: needs.version.outputs.release == 'true' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,19 +85,16 @@ jobs:
           node-version: 22
       - name: Test
         run: go test -race ./...
-      - name: Version
-        id: version
+      # Go writes the version from a tag on the commit into the binary, so the
+      # build tags the commit in its clone, as a rebuild from the release tag
+      # does. Only the publishing job creates the tag on GitHub.
+      - name: Tag the commit locally
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [ "$REF_TYPE" = tag ]; then v=$REF_NAME
-          else v=v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' editors/vscode/package.json)
-          fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+          VERSION: ${{ needs.version.outputs.version }}
+        run: git tag "$VERSION"
       - name: Build archives
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: scripts/release.sh "$VERSION" dist
       - name: Package VS Code extension
         working-directory: editors/vscode
@@ -60,10 +108,13 @@ jobs:
           cat SHA256SUMS
       - name: Check the binary for this platform
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          tar -xzf dist/warum_*_linux_amd64.tar.gz -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP"/warum_*_linux_amd64/warum --version | tee /dev/stderr | grep -qx "warum $VERSION"
+          name=warum_${VERSION#v}_linux_amd64
+          tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
+          got=$("$RUNNER_TEMP/$name/warum" --version)
+          echo "$got"
+          [ "$got" = "warum $VERSION" ]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -72,8 +123,8 @@ jobs:
 
   publish:
     name: Publish
-    if: github.ref_type == 'tag'
-    needs: build
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,12 +138,29 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
+      # A tag on another commit stops the release. A tag on this commit is
+      # one an earlier attempt of this job created; re-running it goes on.
+      - name: Tag the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          if at=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null); then
+            if [ "$at" != "$SHA" ]; then
+              echo "::error::$TAG already exists on $at"
+              exit 1
+            fi
+          else
+            gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA" --jq .ref
+          fi
       - name: Publish release
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.version }}
         run: |
           gh release create "$TAG" --verify-tag --title "warum $TAG" --notes-file notes.md \
             -- *.tar.gz *.zip *.vsix SHA256SUMS

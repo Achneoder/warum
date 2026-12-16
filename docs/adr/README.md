@@ -19,10 +19,11 @@
 | [0015](0015-gitea-and-forgejo.md)                                       | Gitea and Forgejo                                                     | accepted |
 | [0016](0016-bitbucket-cloud.md)                                         | Bitbucket Cloud                                                       | accepted |
 | [0017](0017-follow-reviewed-lines-through-the-fix.md)                   | Follow reviewed lines through the fix                                 | accepted |
-| [0018](0018-release-binaries-with-provenance.md)                        | Release binaries with provenance                                      | accepted |
+| [0018](0018-release-binaries-with-provenance.md)                        | Release binaries with provenance (trigger superseded by 0025)         | accepted |
 | [0019](0019-link-tracker-items-by-pattern.md)                           | Link tracker items by pattern                                         | accepted |
 | [0020](0020-ask-for-a-line-s-story-in-the-editor.md)                    | Ask for a line's story in the editor                                  | accepted |
 | [0021](0021-record-a-reason-from-the-editor.md)                         | Record a reason from the editor                                       | accepted |
 | [0022](0022-scan-merged-pull-requests-for-reasons.md)                   | Scan merged pull requests for reasons                                 | accepted |
 | [0023](0023-follow-integration-pull-requests-to-the-inner-ones.md)      | Follow integration pull requests to the pull requests they integrated | accepted |
 | [0024](0024-scan-the-pull-requests-integration-pull-requests-merged.md) | Scan the pull requests that integration pull requests merged          | accepted |
+| [0025](0025-publish-a-release-when-its-version-is-merged.md)            | Publish a release when its version is merged                          | accepted |
