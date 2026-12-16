@@ -108,6 +108,40 @@ type Provider interface {
 	CommitURL(sha string) string
 }
 
+// CommitReader is implemented by providers that can list the commits of a
+// pull request and what each changed: to find, inside a pull request that
+// integrated others, the one that brought a line.
+type CommitReader interface {
+	// PullRequestCommits lists a pull request's commits, oldest first, at
+	// most MaxPullCommits.
+	PullRequestCommits(ctx context.Context, number int) ([]PullCommit, error)
+	// CommitFiles lists the files a commit changed, with their patches.
+	CommitFiles(ctx context.Context, sha string) ([]ChangedFile, error)
+}
+
+// MaxPullCommits bounds the commits PullRequestCommits lists.
+const MaxPullCommits = 250
+
+// PullCommit is a commit of a pull request.
+type PullCommit struct {
+	SHA     string `json:"sha"`
+	Message string `json:"message"`
+}
+
+// Subject is the first line of the commit's message.
+func (c PullCommit) Subject() string {
+	s, _, _ := strings.Cut(c.Message, "\n")
+	return s
+}
+
+// ChangedFile is a file a commit changed. Patch is its unified diff, empty
+// for binary files and for changes too large to show.
+type ChangedFile struct {
+	Path         string `json:"path"`
+	PreviousPath string `json:"previous_path,omitempty"`
+	Patch        string `json:"patch,omitempty"`
+}
+
 // MaxFileSize bounds the files a FileReader reads.
 const MaxFileSize = 1 << 20
 

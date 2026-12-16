@@ -339,6 +339,67 @@ func isHex(s string) bool {
 	return true
 }
 
+var _ CommitReader = (*GitHub)(nil)
+
+// PullRequestCommits implements CommitReader.
+func (c *GitHub) PullRequestCommits(ctx context.Context, number int) ([]PullCommit, error) {
+	var out []PullCommit
+	for page := 1; page <= MaxPullCommits/perPage+1 && len(out) < MaxPullCommits; page++ {
+		var raw []struct {
+			SHA    string `json:"sha"`
+			Commit struct {
+				Message string `json:"message"`
+			} `json:"commit"`
+		}
+		path := c.repoPath(fmt.Sprintf("/pulls/%d/commits?per_page=%d&page=%d", number, perPage, page))
+		if err := c.getJSON(ctx, path, ttlContent, false, &raw); err != nil {
+			return nil, err
+		}
+		for _, r := range raw {
+			// Only full commit names are passed on.
+			if history.IsSHA(r.SHA) && len(out) < MaxPullCommits {
+				out = append(out, PullCommit{SHA: r.SHA, Message: r.Commit.Message})
+			}
+		}
+		if len(raw) < perPage {
+			break
+		}
+	}
+	return out, nil
+}
+
+// maxCommitFiles is how many changed files GitHub lists of a commit at once.
+const maxCommitFiles = 300
+
+// CommitFiles implements CommitReader. A commit does not change, so the
+// answer is kept long. A commit that changes more files than GitHub lists
+// at once is an error rather than a partial answer.
+func (c *GitHub) CommitFiles(ctx context.Context, sha string) ([]ChangedFile, error) {
+	if !history.IsSHA(sha) {
+		return nil, fmt.Errorf("invalid commit %q", sha)
+	}
+	var raw struct {
+		Files []struct {
+			Filename         string `json:"filename"`
+			PreviousFilename string `json:"previous_filename"`
+			Patch            string `json:"patch"`
+		} `json:"files"`
+	}
+	if err := c.getJSON(ctx, c.repoPath("/commits/"+sha), ttlPullsFound, false, &raw); err != nil {
+		return nil, err
+	}
+	if len(raw.Files) >= maxCommitFiles {
+		// The rest are on further pages: a change to the file asked about
+		// may be among them.
+		return nil, fmt.Errorf("commit %.10s changes more files than the code host lists at once", sha)
+	}
+	out := make([]ChangedFile, 0, len(raw.Files))
+	for _, f := range raw.Files {
+		out = append(out, ChangedFile{Path: f.Filename, PreviousPath: f.PreviousFilename, Patch: f.Patch})
+	}
+	return out, nil
+}
+
 // FileAt implements FileReader: path as it was in commit, through the
 // contents API (files up to 1 MB). Commits do not change, so the answer is
 // kept long.

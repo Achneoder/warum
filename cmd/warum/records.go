@@ -444,6 +444,9 @@ func sourcesOf(st *story.Story, sess *session) []string {
 	if st.PullRequest != nil && st.PullRequest.URL != "" {
 		out = append(out, st.PullRequest.URL)
 	}
+	if st.IntegratedBy != nil && st.IntegratedBy.URL != "" {
+		out = append(out, st.IntegratedBy.URL)
+	}
 	for _, is := range st.Issues {
 		if is.Closes && is.URL != "" {
 			out = append(out, is.URL)

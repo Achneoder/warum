@@ -47,8 +47,11 @@ type Story struct {
 	Skipped []trace.Skipped `json:"skipped,omitempty"`
 
 	PullRequest *forge.PullRequest `json:"pull_request,omitempty"`
-	Discussion  []Thread           `json:"discussion,omitempty"`
-	Issues      []LinkedIssue      `json:"issues,omitempty"`
+	// IntegratedBy is the pull request that brought PullRequest into the
+	// main line with others: an integration or feature branch's.
+	IntegratedBy *forge.PullRequest `json:"integrated_by,omitempty"`
+	Discussion   []Thread           `json:"discussion,omitempty"`
+	Issues       []LinkedIssue      `json:"issues,omitempty"`
 	// Tickets are references to items in trackers outside the code host,
 	// linked by the team's patterns and not fetched.
 	Tickets []tracker.Item `json:"tickets,omitempty"`
@@ -87,6 +90,9 @@ func (s *Story) AddTickets(links []tracker.Link) {
 		return
 	}
 	text := s.Origin.Subject + "\n" + s.Origin.Body
+	if s.IntegratedBy != nil {
+		text = s.IntegratedBy.Title + "\n" + s.IntegratedBy.Body + "\n" + text
+	}
 	if s.PullRequest != nil {
 		text = s.PullRequest.Title + "\n" + s.PullRequest.Body + "\n" + text
 	}
@@ -132,6 +138,8 @@ type Options struct {
 	// commit copied onto another branch from the one a pull request was
 	// merged with.
 	SameChange func(ctx context.Context, a, b string) bool
+	// ReadFile reads path as commit left it.
+	ReadFile func(ctx context.Context, commit, path string) ([]byte, error)
 }
 
 // BuildWith is Build with options.
@@ -198,22 +206,47 @@ func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commi
 		}
 	}
 
+	if pr != nil {
+		inner, note := innerPullRequest(ctx, p, pr, s.Origin, originContent, opt)
+		if note != "" {
+			s.Notes = append(s.Notes, note)
+		}
+		if inner != nil {
+			s.IntegratedBy, pr = pr, inner
+		}
+	}
+
 	refText := c.Message()
 	if pr == nil {
 		s.Notes = append(s.Notes, fmt.Sprintf("No pull request found for %s; it was probably pushed directly.", c.SHA[:10]))
 	} else {
 		s.PullRequest = pr
 		refText = pr.Title + "\n" + pr.Body + "\n" + refText
-		comments, err := p.ReviewComments(ctx, pr.Number)
-		if err != nil {
-			s.Notes = append(s.Notes, "Could not fetch review comments: "+err.Error())
+		reviewed := []*forge.PullRequest{pr}
+		if s.IntegratedBy != nil {
+			// Its own pull request's references first: it is what the
+			// story tells.
+			refText = pr.Title + "\n" + pr.Body + "\n" + s.IntegratedBy.Title + "\n" + s.IntegratedBy.Body + "\n" + c.Message()
+			reviewed = append(reviewed, s.IntegratedBy)
 		}
-		// The review saw the line as the pull request left it, at its
-		// place then; it may have been reformatted or moved since.
-		s.Discussion = relevantThreads(comments, []place{
-			{path: s.Origin.Path, line: s.Origin.Line, content: originContent},
-			{path: s.Path, content: s.Content},
-		})
+		for _, r := range reviewed {
+			comments, err := p.ReviewComments(ctx, r.Number)
+			if err != nil {
+				s.Notes = append(s.Notes, "Could not fetch review comments: "+err.Error())
+			}
+			// The review saw the line as the pull request left it, at its
+			// place then; it may have been reformatted or moved since. The
+			// origin commit's place is the integrating pull request's: in
+			// the one it integrated, the line may have been elsewhere.
+			line := s.Origin.Line
+			if s.IntegratedBy != nil && r == pr {
+				line = 0
+			}
+			s.Discussion = append(s.Discussion, relevantThreads(comments, []place{
+				{path: s.Origin.Path, line: line, content: originContent},
+				{path: s.Path, content: s.Content},
+			})...)
+		}
 	}
 	s.addIssues(ctx, p, refText)
 }
@@ -227,7 +260,8 @@ func (s *Story) addIssues(ctx context.Context, p forge.Provider, text string) {
 		if len(s.Issues) == maxIssues || lookups == maxIssueLookups {
 			break
 		}
-		if s.PullRequest != nil && ref.Kind != forge.IssueRef && ref.Number == s.PullRequest.Number {
+		if ref.Kind != forge.IssueRef && (s.PullRequest != nil && ref.Number == s.PullRequest.Number ||
+			s.IntegratedBy != nil && ref.Number == s.IntegratedBy.Number) {
 			continue
 		}
 		lookups++

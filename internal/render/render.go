@@ -99,6 +99,12 @@ func Text(w io.Writer, s *story.Story, opt Options) error {
 			p.blank()
 			p.block(body, indent)
 		}
+		if in := s.IntegratedBy; in != nil {
+			p.blank()
+			p.line("Integrated by %s · %s", refOf(in.Ref, in.Number), in.State)
+			p.line(indent+"%s", in.Title)
+			p.line(indent+"%s", in.URL)
+		}
 	}
 
 	for _, t := range s.Discussion {

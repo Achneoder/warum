@@ -149,3 +149,33 @@ func TestSanitizeTurnsUnicodeLineSeparatorsIntoSpaces(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestTheStoryOfAnIntegratedPullRequestNamesTheOneThatIntegratedIt(t *testing.T) {
+	s := sample()
+	s.IntegratedBy = &forge.PullRequest{Number: 500, Title: "Integrate\x1b[2J billing", State: "merged", URL: "https://x/pull/500"}
+	var buf bytes.Buffer
+	if err := Text(&buf, s, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if want := "Integrated by #500 · merged\n    Integrate[2J billing\n    https://x/pull/500\n"; !strings.Contains(out, want) {
+		t.Errorf("missing %q in:\n%s", want, out)
+	}
+	if strings.Index(out, "Pull request #412") > strings.Index(out, "Integrated by") {
+		t.Errorf("the integrating pull request should follow the one that brought the line:\n%s", out)
+	}
+	buf.Reset()
+	if err := JSON(&buf, s); err != nil {
+		t.Fatal(err)
+	}
+	var back struct {
+		IntegratedBy struct{ Number int } `json:"integrated_by"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &back); err != nil || back.IntegratedBy.Number != 500 {
+		t.Errorf("integrated_by = %+v, %v", back.IntegratedBy, err)
+	}
+	buf.Reset()
+	if err := JSON(&buf, sample()); err != nil || strings.Contains(buf.String(), "integrated_by") {
+		t.Errorf("a story without an integrating pull request should not name one: %s", buf.String())
+	}
+}
