@@ -438,3 +438,49 @@ func TestARemovedCopyOfTheLineMakesItsPullRequestUnknown(t *testing.T) {
 		t.Errorf("pull request = %+v, read %v, notes %q", s.PullRequest, h.read, s.Notes)
 	}
 }
+
+func TestThePullRequestsAnIntegratingOneNamesAreListedNewestFirstWithTheirCommits(t *testing.T) {
+	h := integration()
+	h.commits[200] = append(h.commits[200], forge.PullCommit{SHA: commitSHA(3), Message: "fix: follow-up to invoices (#11)"},
+		forge.PullCommit{SHA: commitSHA(4), Message: "chore: tidy up (#200)"})
+	got, truncated, err := IntegratedPullRequests(context.Background(), h, h.pulls[200])
+	if err != nil || truncated {
+		t.Fatal(err, truncated)
+	}
+	if fmt.Sprint(got) != fmt.Sprintf("[{11 [%s %s]} {12 [%s]}]", commitSHA(3), commitSHA(0), commitSHA(1)) {
+		t.Errorf("integrated = %v", got)
+	}
+	h.pulls[11].MergeCommit = commitSHA(0)
+	if !got[0].MergedWith(h.pulls[11]) || got[1].MergedWith(h.pulls[11]) {
+		t.Error("merged with one of the commits naming it, #11 was integrated; #12 is another pull request")
+	}
+	for _, p := range []*forge.PullRequest{
+		nil,
+		{Number: 11, State: "closed", MergeCommit: commitSHA(0)},
+		{Number: 11, State: "merged", MergeCommit: commitSHA(7)},
+		{Number: 11, State: "merged"},
+		{Number: 12, State: "merged", MergeCommit: commitSHA(0)},
+	} {
+		if got[0].MergedWith(p) {
+			t.Errorf("MergedWith(%+v) = true", p)
+		}
+	}
+}
+
+func TestThePullRequestsAnIntegratingOneNamesNeedItsCommitsListed(t *testing.T) {
+	h := integration()
+	if got, _, err := IntegratedPullRequests(context.Background(), h.fakeProvider, h.pulls[200]); got != nil || err != nil {
+		t.Errorf("a host that cannot list commits: %v, %v", got, err)
+	}
+	h.commitsErr = errors.New("rate limited")
+	if _, _, err := IntegratedPullRequests(context.Background(), h, h.pulls[200]); err == nil {
+		t.Error("the host's error was dropped")
+	}
+	h.commitsErr = nil
+	for len(h.commits[200]) < forge.MaxPullCommits {
+		h.commits[200] = append(h.commits[200], forge.PullCommit{SHA: commitSHA(9), Message: "wip"})
+	}
+	if _, truncated, _ := IntegratedPullRequests(context.Background(), h, h.pulls[200]); !truncated {
+		t.Error("a list as long as the host lists may be cut off")
+	}
+}

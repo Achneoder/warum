@@ -48,5 +48,5 @@ line happened on the inner pull request, which the main line's history no longer
 - A line that was changed again on the integration branch after the inner pull request
   was merged is told from the commit that changed it last: from the inner pull request
   if it was one, else from the integrating one.
-- The scan of `warum harvest --scan` (ADR 0022) does not follow integration pull
-  requests yet: it reads the pull requests the main line names.
+- The scan of `warum harvest --scan` (ADR 0022) follows integration pull requests in
+  ADR 0024.

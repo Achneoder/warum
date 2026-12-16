@@ -12,6 +12,7 @@ import (
 	"github.com/Achneoder/warum/internal/history"
 	"github.com/Achneoder/warum/internal/knowledge"
 	"github.com/Achneoder/warum/internal/render"
+	"github.com/Achneoder/warum/internal/story"
 )
 
 const (
@@ -65,29 +66,45 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 	src := harvest.Memo(store)
 	recorded := recordedDiscussions(store)
 	found, with, read, failures := 0, 0, 0, 0
-	for _, n := range prs {
+	// Every pull request asked for counts against limit, those integrated
+	// by another too: each costs a few requests to the code host.
+	budget := limit
+	// listed are the pull requests whose review was read; fetched keeps
+	// those asked for, so that one merely mentioned first is not asked
+	// for again when the pull request that merged it names it.
+	listed := map[int]bool{}
+	type answer struct {
+		p        *forge.PullRequest
+		comments []forge.ReviewComment
+	}
+	fetched := map[int]*answer{}
+	// fetch reads pull request n and its review; ok is false if it was
+	// skipped, and stop if the scan has to end.
+	fetch := func(n int) (p *forge.PullRequest, comments []forge.ReviewComment, ok, stop bool) {
+		if a, done := fetched[n]; done {
+			return a.p, a.comments, a.p != nil, false
+		}
+		budget--
+		fetched[n] = &answer{}
 		p, comments, err := reviewOf(ctx, provider, n)
 		switch {
 		case errors.Is(err, forge.ErrNotFound):
 			// An answer, too: the code host serves.
 			failures = 0
 			_, _ = fmt.Fprintf(stderr, "warum harvest: skipped #%d: the code host does not know it\n", n)
-			continue
+			return nil, nil, false, false
 		case err != nil:
 			printErr(stderr, fmt.Sprintf("warum harvest: skipped #%d:", n), err)
-			if failures++; failures == maxScanFailures {
-				_, _ = fmt.Fprintf(stderr, "warum harvest: stopped after %d pull requests in a row failed; try again later\n", failures)
-				summary(stdout, read, found, with)
-				return 1
-			}
-			continue
+			failures++
+			return nil, nil, false, failures == maxScanFailures
 		}
 		failures = 0
-		if p.State != "merged" {
-			// A commit may name a pull request that was never merged.
-			_, _ = fmt.Fprintf(stderr, "warum harvest: skipped %s: not merged\n", refOf(p))
-			continue
-		}
+		fetched[n] = &answer{p, comments}
+		return p, comments, true, false
+	}
+	// list prints the discussions of p left to record.
+	list := func(p *forge.PullRequest, comments []forge.ReviewComment, by *forge.PullRequest) {
+		listed[p.Number] = true
 		read++
 		fix := &harvest.Fix{Ends: []string{p.MergeCommit, p.Head}, Read: revisions(g, provider)}
 		var takeable []harvest.Candidate
@@ -97,17 +114,76 @@ func runScan(ctx context.Context, args []string, limit int, noCache bool, stdout
 			}
 		}
 		if len(takeable) == 0 {
-			continue
+			return
 		}
 		if with > 0 {
 			_, _ = fmt.Fprintln(stdout)
 		}
-		_, _ = fmt.Fprintf(stdout, "Review discussions of %s %q:\n", refOf(p), render.Sanitize(p.Title))
+		if by != nil {
+			_, _ = fmt.Fprintf(stdout, "Review discussions of %s %q (integrated by %s):\n", refOf(p), render.Sanitize(p.Title), refOf(by))
+		} else {
+			_, _ = fmt.Fprintf(stdout, "Review discussions of %s %q:\n", refOf(p), render.Sanitize(p.Title))
+		}
 		for _, c := range takeable {
 			printCandidate(stdout, c, "")
 		}
 		found += len(takeable)
 		with++
+	}
+	stopped := func() int {
+		_, _ = fmt.Fprintf(stderr, "warum harvest: stopped after %d pull requests in a row failed; try again later\n", failures)
+		summary(stdout, read, found, with)
+		return 1
+	}
+	for _, n := range prs {
+		if listed[n] {
+			continue // read as integrated by a pull request merged later
+		}
+		if _, done := fetched[n]; !done && budget == 0 {
+			break
+		}
+		p, comments, ok, stop := fetch(n)
+		if stop {
+			return stopped()
+		}
+		if !ok {
+			continue
+		}
+		if p.State != "merged" {
+			// A commit may name a pull request that was never merged.
+			_, _ = fmt.Fprintf(stderr, "warum harvest: skipped %s: not merged\n", refOf(p))
+			continue
+		}
+		list(p, comments, nil)
+
+		// The review of the pull requests it integrated, if any: their
+		// merges into its branch are not in the history here.
+		inner, truncated, err := story.IntegratedPullRequests(ctx, provider, p)
+		if err != nil {
+			printErr(stderr, fmt.Sprintf("warum harvest: could not list the commits of %s:", refOf(p)), err)
+			if failures++; failures == maxScanFailures {
+				return stopped()
+			}
+			continue
+		}
+		if truncated {
+			_, _ = fmt.Fprintf(stderr, "warum harvest: %s has more commits than the code host lists; pull requests it integrated last are not read\n", refOf(p))
+		}
+		for _, in := range inner {
+			if listed[in.Number] {
+				continue
+			}
+			if _, done := fetched[in.Number]; !done && budget == 0 {
+				break
+			}
+			q, comments, ok, stop := fetch(in.Number)
+			if stop {
+				return stopped()
+			}
+			if ok && in.MergedWith(q) {
+				list(q, comments, p)
+			}
+		}
 	}
 	summary(stdout, read, found, with)
 	return 0
