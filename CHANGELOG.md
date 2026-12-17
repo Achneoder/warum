@@ -7,6 +7,22 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+### Changed
+
+- For a line from an integration branch on GitHub, the story now shows the commit that
+  added it to the branch, with its message, instead of the start of the squashed
+  branch's message, which lists everything the branch brought (`--full` still shows
+  it). `warum confirm` quotes that commit. In the JSON output it is `branch_commit`
+  ([ADR 0028](docs/adr/0028-tell-the-commit-that-added-the-line-to-the-integration-branch.md)).
+- A line from an integration branch that reads the same as other lines of its file is now
+  told apart by its neighbours, so its inner pull request is found where they differ.
+
+### Fixed
+
+- On GitHub, a line from an integration branch is no longer told from a feature branch's
+  pull request because that feature branch merged the integration branch in. Only a
+  merge of a pull request into the integration branch counts as adding a line.
+
 ## [0.7.0] - 2026-12-17
 
 ### Added

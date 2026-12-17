@@ -363,7 +363,12 @@ func (c *GitHub) PullRequestCommits(ctx context.Context, number int) ([]PullComm
 			SHA    string `json:"sha"`
 			Commit struct {
 				Message string `json:"message"`
+				Author  struct {
+					Name string    `json:"name"`
+					Date time.Time `json:"date"`
+				} `json:"author"`
 			} `json:"commit"`
+			Parents []struct{} `json:"parents"`
 		}
 		path := c.repoPath(fmt.Sprintf("/pulls/%d/commits?per_page=%d&page=%d", number, perPage, page))
 		if err := c.getJSON(ctx, path, ttlContent, false, &raw); err != nil {
@@ -372,7 +377,8 @@ func (c *GitHub) PullRequestCommits(ctx context.Context, number int) ([]PullComm
 		for _, r := range raw {
 			// Only full commit names are passed on.
 			if history.IsSHA(r.SHA) && len(out) < MaxPullCommits {
-				out = append(out, PullCommit{SHA: r.SHA, Message: r.Commit.Message})
+				out = append(out, PullCommit{SHA: r.SHA, Message: r.Commit.Message,
+					Author: r.Commit.Author.Name, Date: r.Commit.Author.Date, Merge: len(r.Parents) > 1})
 			}
 		}
 		if len(raw) < perPage {

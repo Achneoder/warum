@@ -50,8 +50,11 @@ type Story struct {
 	// IntegratedBy is the pull request that brought PullRequest into the
 	// main line with others: an integration or feature branch's.
 	IntegratedBy *forge.PullRequest `json:"integrated_by,omitempty"`
-	Discussion   []Thread           `json:"discussion,omitempty"`
-	Issues       []LinkedIssue      `json:"issues,omitempty"`
+	// BranchCommit is the commit of IntegratedBy that added the line, if it
+	// is not a merge commit.
+	BranchCommit *BranchCommit `json:"branch_commit,omitempty"`
+	Discussion   []Thread      `json:"discussion,omitempty"`
+	Issues       []LinkedIssue `json:"issues,omitempty"`
 	// Tickets are references to items in trackers outside the code host,
 	// linked by the team's patterns and not fetched.
 	Tickets []tracker.Item `json:"tickets,omitempty"`
@@ -97,6 +100,18 @@ func (s *Story) AddTickets(links []tracker.Link) {
 		text = s.PullRequest.Title + "\n" + s.PullRequest.Body + "\n" + text
 	}
 	s.Tickets = tracker.Find(text, links)
+}
+
+// BranchCommit is the commit that added the line to an integration
+// branch: mostly the squash of the pull request the line came with. Its
+// message is about that pull request; the origin's, the squash of the
+// whole branch, about all the branch brought.
+type BranchCommit struct {
+	Commit  string    `json:"commit"`
+	Subject string    `json:"subject"`
+	Body    string    `json:"body,omitempty"`
+	Author  string    `json:"author,omitempty"`
+	Date    time.Time `json:"date,omitzero"`
 }
 
 // Origin is the commit that gave the line its meaning.
@@ -208,12 +223,18 @@ func (s *Story) addForge(ctx context.Context, p forge.Provider, c *history.Commi
 	}
 
 	if pr != nil {
-		inner, note := innerPullRequest(ctx, p, pr, s.Origin, originContent, opt)
+		inner, by, note := innerPullRequest(ctx, p, pr, s.Origin, originContent, opt)
 		if note != "" {
 			s.Notes = append(s.Notes, note)
 		}
 		if inner != nil {
 			s.IntegratedBy, pr = pr, inner
+			// A merge commit's message names the pull request and no more:
+			// its description says it better.
+			if !by.Merge {
+				s.BranchCommit = &BranchCommit{Commit: by.SHA, Subject: by.Subject(),
+					Body: strings.TrimSpace(strings.TrimPrefix(by.Message, by.Subject())), Author: by.Author, Date: by.Date}
+			}
 		}
 	}
 

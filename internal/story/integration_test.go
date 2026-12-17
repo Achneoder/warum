@@ -561,3 +561,160 @@ func TestThePullRequestsAnIntegratingOneNamesNeedItsCommitsListed(t *testing.T) 
 		t.Error("a list as long as the host lists may be cut off")
 	}
 }
+
+func TestTheCommitThatAddedTheLineToTheIntegrationBranchIsTold(t *testing.T) {
+	h := integration()
+	when := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	h.commits[200][1].Author, h.commits[200][1].Date = "Grace", when
+	s := tell(integrated(), h)
+	want := BranchCommit{Commit: commitSHA(1), Subject: "fix: round per line (#12)", Body: "Rounds each line.", Author: "Grace", Date: when}
+	if s.BranchCommit == nil || *s.BranchCommit != want {
+		t.Errorf("branch commit = %+v, want %+v", s.BranchCommit, want)
+	}
+	if s.Origin.Commit != sha || s.Origin.Subject != "Integrate the billing branch (#200)" {
+		t.Errorf("origin = %+v; it stays the commit in this history", s.Origin)
+	}
+}
+
+func TestAMergeCommitThatAddedTheLineToTheIntegrationBranchIsNotTold(t *testing.T) {
+	h := integration()
+	h.commits[200][1] = forge.PullCommit{SHA: commitSHA(1), Message: "Merge pull request #12 from acme/round", Merge: true}
+	s := tell(integrated(), h)
+	if s.PullRequest == nil || s.PullRequest.Number != 12 || s.BranchCommit != nil {
+		t.Errorf("pull request = %+v, branch commit = %+v; want #12 and no merge commit's message", s.PullRequest, s.BranchCommit)
+	}
+}
+
+func TestNoBranchCommitIsToldForALineNotFromAnIntegratedPullRequest(t *testing.T) {
+	h := integration()
+	h.commits[200][1].Message = "fix: round per line" // committed on the branch itself
+	s := tell(integrated(), h)
+	if s.PullRequest == nil || s.PullRequest.Number != 200 || s.BranchCommit != nil {
+		t.Errorf("pull request = %+v, branch commit = %+v", s.PullRequest, s.BranchCommit)
+	}
+}
+
+// twoCopies is integration() with the line twice in the file, at line 3 as
+// traced and at line 8, where a newer commit on the branch added it.
+func twoCopies() (*integrationHost, *trace.Result) {
+	h := integration()
+	h.file += "\nexport function net(lines) {\n  const total = sum(lines) - tax;\n  return round(total, 'line');\n}\n"
+	h.files[commitSHA(1)] = []forge.ChangedFile{{Path: "src/billing.ts",
+		Patch: "@@ -1,3 +1,4 @@\n export function total(lines) {\n-  return total;\n+  const total = sum(lines);\n" + theLine + "\n }"}}
+	h.files[commitSHA(2)] = []forge.ChangedFile{{Path: "src/billing.ts",
+		Patch: "@@ -4,0 +5,5 @@\n }\n+\n+export function net(lines) {\n+  const total = sum(lines) - tax;\n" + theLine + "\n+}"}}
+	tr := integrated()
+	tr.Origin.Line = 3
+	return h, tr
+}
+
+func TestALineThatReadsLikeAnotherIsToldApartByItsNeighbours(t *testing.T) {
+	h, tr := twoCopies()
+	s := tell(tr, h)
+	if s.PullRequest == nil || s.PullRequest.Number != 12 || s.IntegratedBy == nil || len(s.Notes) != 0 {
+		t.Errorf("pull request = %+v, integrated by %+v, notes %q; want #12, which added this copy, not the newer commit that added the other",
+			s.PullRequest, s.IntegratedBy, s.Notes)
+	}
+}
+
+func TestTheOtherCopyIsToldFromTheCommitThatAddedItThere(t *testing.T) {
+	h, tr := twoCopies()
+	tr.Origin.Line = 8
+	h.commits[200][2].Message = "feat: net totals (#11)"
+	h.pulls[11].MergeCommit = commitSHA(2)
+	s := tell(tr, h)
+	if s.PullRequest == nil || s.PullRequest.Number != 11 || len(s.Notes) != 0 {
+		t.Errorf("pull request = %+v, notes %q; want #11, which added the copy at line 8", s.PullRequest, s.Notes)
+	}
+}
+
+func TestCopiesWithTheSameNeighboursAreNotToldApart(t *testing.T) {
+	h, tr := twoCopies()
+	h.file = "  const total = sum(lines);\n  return round(total, 'line');\n}\n  const total = sum(lines);\n  return round(total, 'line');\n}\n"
+	tr.Origin.Line = 2
+	s := tell(tr, h)
+	if s.PullRequest == nil || s.PullRequest.Number != 200 || s.IntegratedBy != nil || len(h.read) != 0 ||
+		len(s.Notes) != 1 || !strings.Contains(s.Notes[0], "reads the same as 1 others") {
+		t.Errorf("pull request = %+v, read %v, notes %q", s.PullRequest, h.read, s.Notes)
+	}
+}
+
+func TestAnOriginLineThatIsNotTheLineIsNotToldApart(t *testing.T) {
+	h, tr := twoCopies()
+	tr.Origin.Line = 2 // the file has another line there
+	s := tell(tr, h)
+	if s.PullRequest == nil || s.PullRequest.Number != 200 || len(s.Notes) != 1 || !strings.Contains(s.Notes[0], "reads the same as 1 others") {
+		t.Errorf("pull request = %+v, notes %q", s.PullRequest, s.Notes)
+	}
+}
+
+func TestLinesOfAnotherHunkAreNoNeighbours(t *testing.T) {
+	h, tr := twoCopies()
+	// The newer commit adds a copy at the end of a hunk; the next hunk
+	// starts with the line after this one's copy.
+	h.files[commitSHA(2)] = []forge.ChangedFile{{Path: "src/billing.ts",
+		Patch: "@@ -1,2 +1,3 @@\n   const total = sum(lines);\n" + theLine + "\n@@ -9,1 +10,1 @@\n }"}}
+	s := tell(tr, h)
+	if s.PullRequest == nil || s.PullRequest.Number != 12 {
+		t.Errorf("pull request = %+v, want #12: the copy's neighbour after it is not known", s.PullRequest)
+	}
+}
+
+func TestARemovedCopyStillMakesAToldApartLinesPullRequestUnknown(t *testing.T) {
+	h, tr := twoCopies()
+	h.files[commitSHA(2)] = []forge.ChangedFile{{Path: "src/billing.ts", Patch: "@@ -20,3 +20,2 @@\n   x();\n-  return round(total, 'line');\n }"}}
+	s := tell(tr, h)
+	if s.PullRequest == nil || s.PullRequest.Number != 200 || len(s.Notes) != 1 || !strings.Contains(s.Notes[0], "removed a line that read the same") {
+		t.Errorf("pull request = %+v, notes %q", s.PullRequest, s.Notes)
+	}
+}
+
+// blankApart is the line twice, told apart only by a neighbour beyond a
+// blank line: before it if before, else after it.
+func blankApart(before bool) (*integrationHost, *trace.Result) {
+	h := integration()
+	copyAt := func(x string) string {
+		if before {
+			return x + "();\n\n  return round(total, 'line');\n\n}\n"
+		}
+		return "{\n\n  return round(total, 'line');\n\n" + x + "();\n"
+	}
+	h.file = copyAt("a") + copyAt("b")
+	patch := strings.ReplaceAll(copyAt("a"), "\n", "\n+")
+	h.files[commitSHA(1)] = []forge.ChangedFile{{Path: "src/billing.ts", Patch: "@@ -0,0 +1,5 @@\n+" + strings.TrimSuffix(patch, "+")}}
+	tr := integrated()
+	tr.Origin.Line = 3
+	return h, tr
+}
+
+func TestNeighboursAreTheClosestLinesThatAreNotBlank(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		h, tr := blankApart(before)
+		if s := tell(tr, h); s.PullRequest == nil || s.PullRequest.Number != 12 || len(s.Notes) != 0 {
+			t.Errorf("told apart %s: pull request = %+v, notes %q", map[bool]string{true: "before", false: "after"}[before], s.PullRequest, s.Notes)
+		}
+	}
+}
+
+func TestAMergeOfTheIntegrationBranchIntoAFeatureBranchIsNotTakenForAddingTheLine(t *testing.T) {
+	h := integration()
+	// #13's branch took in the integration branch, line and all; the host
+	// lists the merge as #13's.
+	h.commits[200] = append(h.commits[200], forge.PullCommit{SHA: commitSHA(3), Message: "Merge branch 'billing' into feature", Merge: true})
+	h.files[commitSHA(3)] = h.files[commitSHA(1)]
+	h.pulls[13] = &forge.PullRequest{Number: 13, Title: "feat: feature", State: "merged"}
+	h.forCommit = map[string][]forge.PullRequest{commitSHA(3): {{Number: 13, State: "merged"}}}
+	s := tell(integrated(), h)
+	if s.PullRequest == nil || s.PullRequest.Number != 12 || len(s.Notes) != 0 {
+		t.Errorf("pull request = %+v, notes %q; want #12, which the merge only passed on", s.PullRequest, s.Notes)
+	}
+}
+
+func TestAMergeOfAPullRequestIntoTheIntegrationBranchIsTakenForAddingTheLine(t *testing.T) {
+	h := integration()
+	h.commits[200][1] = forge.PullCommit{SHA: commitSHA(1), Message: "Merge pull request #12 from acme/round", Merge: true}
+	s := tell(integrated(), h)
+	if s.PullRequest == nil || s.PullRequest.Number != 12 || len(s.Notes) != 0 {
+		t.Errorf("pull request = %+v, notes %q", s.PullRequest, s.Notes)
+	}
+}

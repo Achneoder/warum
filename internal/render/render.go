@@ -64,7 +64,31 @@ func Text(w io.Writer, s *story.Story, opt Options) error {
 		}
 		p.line("Introduced in %s%s · %s · %s", short(o.Commit), where, o.Date.Format("2006-01-02"), o.Author)
 		p.line(indent+"%s", o.Subject)
-		if body := excerpt(history.StripTrailers(o.Body), excerptLines, opt.Full); body != "" {
+		body := history.StripTrailers(o.Body)
+		if s.IntegratedBy != nil && !opt.Full && body != "" {
+			// The squash of a whole integration branch lists all it
+			// brought: its start is rarely about this line.
+			p.line(indent + "… (the rest of its message is about the whole integration branch)")
+			body = ""
+		}
+		if body := excerpt(body, excerptLines, opt.Full); body != "" {
+			p.blank()
+			p.block(body, indent)
+		}
+	}
+
+	if b := s.BranchCommit; b != nil {
+		p.blank()
+		by := ""
+		if !b.Date.IsZero() {
+			by += " · " + b.Date.Format("2006-01-02")
+		}
+		if b.Author != "" {
+			by += " · " + b.Author
+		}
+		p.line("Added to the integration branch in %s%s", short(b.Commit), by)
+		p.line(indent+"%s", b.Subject)
+		if body := excerpt(history.StripTrailers(b.Body), excerptLines, opt.Full); body != "" {
 			p.blank()
 			p.block(body, indent)
 		}
