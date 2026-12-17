@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Achneoder/warum/internal/gittest"
+	"github.com/Achneoder/warum/internal/story"
 )
 
 func billingRepo(t *testing.T) *gittest.Repo {
@@ -315,5 +316,29 @@ func TestRecordSanitizesThePathInItsMessages(t *testing.T) {
 	_, errOut, code := runCmd(t, "add", "evil\x1b[31m.ts:1-5", "-m", "x")
 	if code != 2 || strings.ContainsRune(errOut, 0x1b) || !strings.Contains(errOut, "has only 1 lines") {
 		t.Errorf("exit %d: %q", code, errOut)
+	}
+}
+
+func TestConfirmQuotesTheCommitThatAddedTheLineToAnIntegrationBranch(t *testing.T) {
+	st := &story.Story{
+		Origin: &story.Origin{Commit: strings.Repeat("a", 40), Subject: "Integrate billing (#500)", Body: "* feat: invoices", Author: "Ada"},
+		BranchCommit: &story.BranchCommit{Commit: strings.Repeat("b", 40), Subject: "fix: round per line (#412)",
+			Body: "Rounds each line.\n\nSigned-off-by: Grace <g@example.com>", Author: "Grace"},
+	}
+	q := quoteCommit(st)
+	for _, want := range []string{"> fix: round per line (#412)\n>\n> Rounds each line.\n", "Quoted from commit bbbbbbbbbb by Grace."} {
+		if !strings.Contains(q, want) {
+			t.Errorf("missing %q in:\n%s", want, q)
+		}
+	}
+	if strings.Contains(q, "invoices") || strings.Contains(q, "Signed-off-by") {
+		t.Errorf("quoted the branch's message or trailers:\n%s", q)
+	}
+	st.BranchCommit.Author = ""
+	if q := quoteCommit(st); !strings.Contains(q, "Quoted from commit bbbbbbbbbb.") {
+		t.Errorf("without an author:\n%s", q)
+	}
+	if got := sourcesOf(st, &session{}); strings.Join(got, ",") != "commit "+strings.Repeat("a", 40)+",commit "+strings.Repeat("b", 40) {
+		t.Errorf("sources = %q; want the origin and the commit on the branch", got)
 	}
 }

@@ -179,3 +179,67 @@ func TestTheStoryOfAnIntegratedPullRequestNamesTheOneThatIntegratedIt(t *testing
 		t.Errorf("a story without an integrating pull request should not name one: %s", buf.String())
 	}
 }
+
+func TestTheCommitThatAddedTheLineToAnIntegrationBranchIsToldInsteadOfTheBranchesMessage(t *testing.T) {
+	s := sample()
+	s.Origin.Body = "* feat: invoices\n\n* fix: round per line"
+	s.IntegratedBy = &forge.PullRequest{Number: 500, Title: "Integrate billing", State: "merged"}
+	s.BranchCommit = &story.BranchCommit{Commit: "abcdef0123456789", Subject: "fix: round per line (#412)", Body: "Rounds each line.\n\nSigned-off-by: Ada <a@x>",
+		Author: "Grace", Date: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)}
+	var buf bytes.Buffer
+	if err := Text(&buf, s, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	want := "Added to the integration branch in abcdef0123 · 2026-03-01 · Grace\n    fix: round per line (#412)\n\n    Rounds each line.\n\n"
+	if !strings.Contains(out, want) || strings.Contains(out, "Signed-off-by") {
+		t.Errorf("missing %q in:\n%s", want, out)
+	}
+	if strings.Contains(out, "feat: invoices") || !strings.Contains(out, "the rest of its message is about the whole integration branch") {
+		t.Errorf("the branch's message should be left out, and said so:\n%s", out)
+	}
+	if i, j := strings.Index(out, "Introduced in"), strings.Index(out, "Added to the integration branch"); i > j {
+		t.Errorf("the commit in this history comes first:\n%s", out)
+	}
+	buf.Reset()
+	if err := Text(&buf, s, Options{Full: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "feat: invoices") || strings.Contains(buf.String(), "the rest of its message") {
+		t.Errorf("--full should show the branch's message:\n%s", buf.String())
+	}
+}
+
+func TestAnIntegrationBranchsMessageIsLeftOutAlsoWithoutTheCommitThatAddedTheLine(t *testing.T) {
+	s := sample()
+	s.Origin.Body = "* feat: invoices"
+	s.IntegratedBy = &forge.PullRequest{Number: 500, Title: "Integrate billing", State: "merged"}
+	var buf bytes.Buffer
+	if err := Text(&buf, s, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if out := buf.String(); strings.Contains(out, "feat: invoices") || strings.Contains(out, "Added to the integration branch") {
+		t.Errorf("got:\n%s", out)
+	}
+	s.Origin.Body = ""
+	s.BranchCommit = &story.BranchCommit{Commit: "abcdef0123456789", Subject: "fix: round"}
+	buf.Reset()
+	if err := Text(&buf, s, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if out := buf.String(); strings.Contains(out, "the rest of its message") || !strings.Contains(out, "Added to the integration branch in abcdef0123\n") {
+		t.Errorf("a commit without a body has nothing left out, and one without date or author says none:\n%s", out)
+	}
+}
+
+func TestACommitOfAnotherBranchIsNoReasonToLeaveTheMessageOut(t *testing.T) {
+	s := sample()
+	s.Origin.Body = "Because the tax authority says so."
+	var buf bytes.Buffer
+	if err := Text(&buf, s, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "Because the tax authority says so.") {
+		t.Errorf("got:\n%s", buf.String())
+	}
+}

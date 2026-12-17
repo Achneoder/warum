@@ -43,8 +43,9 @@ response time constant, so attackers cannot tell which accounts exist.
    that line** (on GitHub also one about its whole file), and the issues it resolves or
    mentions. On GitHub, if that pull request
    integrated others (a feature branch merged as one), it finds the inner pull request
-   that added the line
-   ([ADR 0023](docs/adr/0023-follow-integration-pull-requests-to-the-inner-ones.md)).
+   that added the line and the commit that brought it to the branch
+   ([ADR 0023](docs/adr/0023-follow-integration-pull-requests-to-the-inner-ones.md),
+   [ADR 0028](docs/adr/0028-tell-the-commit-that-added-the-line-to-the-integration-branch.md)).
 4. Prints a short story with links to every source, or `--json` for tools and agents.
 
 It works in any git repository, with no setup. Without network access or a token it

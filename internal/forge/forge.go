@@ -133,8 +133,12 @@ const MaxPullCommits = 250
 
 // PullCommit is a commit of a pull request.
 type PullCommit struct {
-	SHA     string `json:"sha"`
-	Message string `json:"message"`
+	SHA     string    `json:"sha"`
+	Message string    `json:"message"`
+	Author  string    `json:"author,omitempty"`
+	Date    time.Time `json:"date,omitzero"`
+	// Merge is set for a commit with more than one parent.
+	Merge bool `json:"merge,omitempty"`
 }
 
 // Subject is the first line of the commit's message.

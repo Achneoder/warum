@@ -441,6 +441,9 @@ func anchorFrom(ctx context.Context, store *knowledge.Store, rel string, lines [
 // the code host is known.
 func sourcesOf(st *story.Story, sess *session) []string {
 	out := []string{commitSource(sess, st.Origin.Commit)}
+	if st.BranchCommit != nil {
+		out = append(out, commitSource(sess, st.BranchCommit.Commit))
+	}
 	if st.PullRequest != nil && st.PullRequest.URL != "" {
 		out = append(out, st.PullRequest.URL)
 	}
@@ -466,10 +469,15 @@ func commitSource(sess *session, sha string) string {
 const maxQuoteLines = 20
 
 // quoteCommit is the default reason for confirm: the origin commit's
-// message, quoted and attributed rather than paraphrased.
+// message, quoted and attributed rather than paraphrased; for a line from
+// an integration branch, that of the commit that added it there.
 func quoteCommit(st *story.Story) string {
-	msg := st.Origin.Subject
-	if body := history.StripTrailers(st.Origin.Body); body != "" {
+	sha, subject, body, author := st.Origin.Commit, st.Origin.Subject, st.Origin.Body, st.Origin.Author
+	if b := st.BranchCommit; b != nil {
+		sha, subject, body, author = b.Commit, b.Subject, b.Body, b.Author
+	}
+	msg := subject
+	if body := history.StripTrailers(body); body != "" {
 		msg += "\n\n" + body
 	}
 	lines := strings.Split(msg, "\n")
@@ -485,7 +493,11 @@ func quoteCommit(st *story.Story) string {
 	if shortened {
 		b.WriteString("> …\n")
 	}
-	fmt.Fprintf(&b, "\nQuoted from commit %s by %s.", st.Origin.Commit[:10], st.Origin.Author)
+	if author == "" {
+		fmt.Fprintf(&b, "\nQuoted from commit %s.", sha[:10])
+	} else {
+		fmt.Fprintf(&b, "\nQuoted from commit %s by %s.", sha[:10], author)
+	}
 	return b.String()
 }
 

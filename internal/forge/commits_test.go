@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGitHubListsAPullRequestsCommitsPageByPageUpToTheLimit(t *testing.T) {
@@ -30,6 +31,20 @@ func TestGitHubListsAPullRequestsCommitsPageByPageUpToTheLimit(t *testing.T) {
 	}
 	if cs[0].SHA != fmt.Sprintf("%040x", 1000) || cs[0].Message != "m0\n\nbody" || cs[0].Subject() != "m0" {
 		t.Errorf("first = %+v", cs[0])
+	}
+}
+
+func TestGitHubReadsWhoWroteAPullRequestsCommitWhenAndWhetherItMerges(t *testing.T) {
+	gh, _ := newTestGitHub(t, "", nil, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"sha":"` + sha + `","commit":{"message":"a","author":{"name":"Grace","date":"2026-03-04T05:06:07Z"}},"parents":[{"sha":"1"}]},` +
+			`{"sha":"` + strings.Repeat("b", 40) + `","commit":{"message":"Merge"},"parents":[{"sha":"1"},{"sha":"2"}]}]`))
+	})
+	cs, err := gh.PullRequestCommits(context.Background(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cs) != 2 || cs[0].Author != "Grace" || cs[0].Date != time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC) || cs[0].Merge || !cs[1].Merge {
+		t.Errorf("got %+v", cs)
 	}
 }
 
