@@ -16,8 +16,8 @@ Shows why code looks the way it does, without leaving the editor:
   saved in `.warum/` for everyone who reads the code after you.
 
 The extension is a thin client: it starts `warum lsp` and shows what that language server
-answers. It is not published to a marketplace; it ships as a `.vsix` file with each
-[release](https://github.com/Achneoder/warum/releases).
+answers. **It needs the `warum` program**, which the extension does not include: see
+[Install](#install).
 
 ## Install
 
@@ -26,15 +26,17 @@ You need VS Code 1.91 or later, git 2.24 or later, and the `warum` program.
 1. **Install `warum`.** Download the archive for your platform from the
    [latest release](https://github.com/Achneoder/warum/releases/latest), unpack it and put
    `warum` (`warum.exe` on Windows) on your `PATH`. Check with `warum --version`.
-2. **Install the extension.** From the same release, download `warum-<version>.vsix`, then
-   either run
+2. **Install the extension.** In VS Code, search the Extensions view for **warum** by
+   codingoncatnip, or run
 
    ```sh
-   code --install-extension warum-<version>.vsix
+   code --install-extension codingoncatnip.warum
    ```
 
-   or, in VS Code, open the Extensions view, choose **…** at its top and **Install from
-   VSIX…**.
+   It updates itself with each release. Each
+   [release](https://github.com/Achneoder/warum/releases) also has it as
+   `warum-<version>.vsix`, for `code --install-extension warum-<version>.vsix` or
+   **Install from VSIX…** under **…** at the top of the Extensions view.
 
 3. **Trust the workspace.** The extension runs git and the `warum` program, so it is off
    in [Restricted Mode](https://code.visualstudio.com/docs/editor/workspace-trust).

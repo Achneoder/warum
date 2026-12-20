@@ -7,6 +7,20 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+### Added
+
+- The VS Code extension is published to the
+  [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=codingoncatnip.warum)
+  with each release, so it installs by name and updates itself
+  ([ADR 0029](docs/adr/0029-publish-the-vs-code-extension-to-the-marketplace.md)). It
+  has an icon now.
+
+### Changed
+
+- The extension's identifier is now `codingoncatnip.warum`. If you installed an earlier
+  `warum-<version>.vsix`, uninstall that extension (`achneoder.warum`) after installing
+  the new one.
+
 ## [0.7.1] - 2026-12-17
 
 ### Changed

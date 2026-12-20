@@ -3,8 +3,17 @@
   "displayName": "warum",
   "description": "Shows why code looks the way it does: the reasons recorded in the repository, on hover and next to the code, a line's story on request, and records why lines are there.",
   "version": "0.7.1",
-  "publisher": "achneoder",
+  "publisher": "codingoncatnip",
   "license": "MIT",
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#1e293b",
+    "theme": "dark"
+  },
+  "homepage": "https://github.com/Achneoder/warum",
+  "bugs": {
+    "url": "https://github.com/Achneoder/warum/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/Achneoder/warum"
@@ -14,6 +23,14 @@
   },
   "categories": [
     "Other"
+  ],
+  "keywords": [
+    "git",
+    "blame",
+    "history",
+    "pull request",
+    "code review",
+    "decisions"
   ],
   "activationEvents": [
     "onStartupFinished"
@@ -83,6 +100,6 @@
     "vscode-languageclient": "^9.0.1"
   },
   "devDependencies": {
-    "@vscode/vsce": "^3.2.1"
+    "@vscode/vsce": "^4.1.1"
   }
 }

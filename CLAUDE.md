@@ -15,7 +15,8 @@ an accepted ADR silently: propose a new ADR that supersedes it.
   `docs/adr/README.md`.
 - List user-visible changes under `[Unreleased]` in `CHANGELOG.md`. A release is a pull
   request that turns `[Unreleased]` into a version and sets the VS Code extension to it;
-  merging it publishes the release and creates the tag `vX.Y.Z` (ADR 0018, ADR 0025).
+  merging it publishes the release, creates the tag `vX.Y.Z` and publishes the extension
+  to the Visual Studio Marketplace (ADR 0018, ADR 0025, ADR 0029).
   Change the extension's version only in such a pull request.
 
 ## Invariants (each has tests; keep it that way)
