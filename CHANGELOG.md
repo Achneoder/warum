@@ -7,6 +7,8 @@ the JSON output may still change in minor versions; such changes are listed here
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-20
+
 ### Added
 
 - The VS Code extension is published to the
@@ -153,7 +155,8 @@ The first release.
 - Code hosts: GitHub, GitLab (also self-hosted), Gitea and Forgejo (also self-hosted)
   and Bitbucket Cloud. Credentials are sent only to their own host.
 
-[Unreleased]: https://github.com/Achneoder/warum/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/Achneoder/warum/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/Achneoder/warum/releases/tag/v0.7.2
 [0.7.1]: https://github.com/Achneoder/warum/releases/tag/v0.7.1
 [0.7.0]: https://github.com/Achneoder/warum/releases/tag/v0.7.0
 [0.6.1]: https://github.com/Achneoder/warum/releases/tag/v0.6.1
