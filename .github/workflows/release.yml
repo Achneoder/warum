@@ -164,3 +164,36 @@ jobs:
         run: |
           gh release create "$TAG" --verify-tag --title "warum $TAG" --notes-file notes.md \
             -- *.tar.gz *.zip *.vsix SHA256SUMS
+
+  # The extension goes to the Visual Studio Marketplace after the GitHub
+  # release, as the very file attached to it. The Marketplace trusts this
+  # workflow by its GitHub identity (Trusted Publishing), so no token is
+  # stored. A separate job, so a Marketplace outage leaves the release
+  # published and only this job to re-run; a re-run skips a version that is
+  # already there (ADR 0029).
+  marketplace:
+    name: Marketplace
+    needs: [version, publish]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Publish to the Visual Studio Marketplace
+        working-directory: editors/vscode
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          npm ci
+          npx vsce publish --oidc --skip-duplicate --packagePath "../../dist/warum-${VERSION#v}.vsix"

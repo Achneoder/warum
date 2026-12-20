@@ -269,7 +269,9 @@ line under the cursor, as `warum <path>:<line>` does, without leaving the editor
 selected lines are there, as `warum confirm` does
 ([ADR 0021](docs/adr/0021-record-a-reason-from-the-editor.md)).
 
-**VS Code:** install `warum-<version>.vsix` from the
+**VS Code:** install **warum** from the
+[Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=codingoncatnip.warum)
+(`code --install-extension codingoncatnip.warum`), or `warum-<version>.vsix` from the
 [release](https://github.com/Achneoder/warum/releases/latest) with
 `code --install-extension warum-0.7.1.vsix`, or build it from
 [`editors/vscode`](editors/vscode). It starts `warum lsp` and does not run in untrusted

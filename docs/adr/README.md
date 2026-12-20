@@ -30,3 +30,4 @@
 | [0026](0026-recognize-pull-requests-merged-into-a-rebased-integration-branch.md) | Recognize pull requests merged into a rebased integration branch      | accepted |
 | [0027](0027-tell-review-discussions-about-the-lines-file.md)                     | Tell review discussions about the line's file                         | accepted |
 | [0028](0028-tell-the-commit-that-added-the-line-to-the-integration-branch.md)    | Tell the commit that added the line to the integration branch         | accepted |
+| [0029](0029-publish-the-vs-code-extension-to-the-marketplace.md)                 | Publish the VS Code extension to the Marketplace                      | accepted |
